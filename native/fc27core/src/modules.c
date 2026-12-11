@@ -1,12 +1,12 @@
-// Cabeçalhos dos módulos do Switch: NSO (main, sdk, subsdk*), NRO (carregado em tempo de execução por nn::ro) e NPDM.
-// Formatos públicos (switchbrew: NSO, NRO, NPDM). LZ4 e SHA-256 são os do libnximport do Peanuts Native (nx_lz4.c, nx_crypto.c).
+// Cabeçalhos dos módulos do Switch: NSO (rtld, main, subsdk*, sdk), NRO (carregado em tempo de execução por nn::ro) e NPDM.
+// Formatos públicos (switchbrew: NSO, NRO, NPDM). LZ4: lz4.c; SHA-256: mbedTLS.
 #include "fc27.h"
 #include "fc27_err.h"
-#include "nx_crypto.h"
 
+#include <mbedtls/sha256.h>
 #include <stdlib.h>
 
-long nx_lz4_decompress(const uint8_t *src, size_t slen, uint8_t *dst, size_t dlen);   // dm/peanuts/import/nx_lz4.c
+void fc27_sha256(const void *p, size_t n, uint8_t out[32]) { mbedtls_sha256((const unsigned char *)p, n, out, 0); }
 
 static _Thread_local char g_err[512];
 int fc27_fail(const char *fmt, ...) {
@@ -51,7 +51,7 @@ int fc27_nso_parse(const uint8_t *p, size_t n, Fc27Nso *o) {
     return 0;
 }
 
-int fc27_nso_load(const uint8_t *p, size_t n, const Fc27Nso *h, uint8_t **image, size_t *image_size) {
+int fc27_module_load(const uint8_t *p, size_t n, const Fc27Nso *h, uint8_t **image, size_t *image_size) {
     uint64_t end = (uint64_t)h->seg[2].mem_off + h->seg[2].size, total;
     if (!fc27_add_ok(end, h->bss_size, &total) || total > (1ull << 32)) return fc27_fail("NSO: imagem de %llu bytes, grande demais", (unsigned long long)total);
     total = (total + 0xFFF) & ~0xFFFull;
@@ -62,13 +62,13 @@ int fc27_nso_load(const uint8_t *p, size_t n, const Fc27Nso *h, uint8_t **image,
         const Fc27Segment *s = &h->seg[i];
         uint8_t *dst = img + s->mem_off;
         if ((h->flags >> i) & 1) {
-            long got = nx_lz4_decompress(p + s->file_off, s->file_size, dst, s->size);
+            long got = fc27_lz4_decompress(p + s->file_off, s->file_size, dst, s->size);
             if (got != (long)s->size) { free(img); return fc27_fail("NSO: o segmento %s não descomprime (LZ4: %ld de %u bytes)", names[i], got, s->size); }
         } else {
             memcpy(dst, p + s->file_off, s->size);
         }
         if ((h->flags >> (3 + i)) & 1) {
-            uint8_t d[32]; nx_sha256(dst, s->size, d);
+            uint8_t d[32]; fc27_sha256(dst, s->size, d);
             if (memcmp(d, h->hash[i], 32)) { free(img); return fc27_fail("NSO: o SHA-256 do segmento %s não confere com o cabeçalho", names[i]); }
         }
     }
@@ -80,12 +80,33 @@ int fc27_npdm_parse(const uint8_t *p, size_t n, Fc27Npdm *o) {
     memset(o, 0, sizeof *o);
     if (n < 0x80 || memcmp(p, "META", 4)) return fc27_fail("main.npdm inválido (assinatura META ausente)");
     o->flags = p[0x0C];
+    o->main_prio = p[0x0E]; o->main_core = p[0x0F];
     o->main_thread_stack = fc27_rd32(p + 0x1C);
     size_t k = 0;
     for (int i = 0; i < 16 && p[0x20 + i]; i++) if (p[0x20 + i] >= 0x20 && p[0x20 + i] < 0x7f) o->name[k++] = (char)p[0x20 + i];
     uint32_t aci = fc27_rd32(p + 0x70), acisz = fc27_rd32(p + 0x74);
     if ((uint64_t)aci + 0x18 > n || acisz < 0x18 || memcmp(p + aci, "ACI0", 4)) return fc27_fail("main.npdm: seção ACI0 ausente ou fora do arquivo");
     o->program_id = fc27_rd64(p + aci + 0x10);
+    return 0;
+}
+
+// NRO: cabeçalho NRO0 em +0x10; segmentos (offset, tamanho) em +0x20; bss em +0x38; build ID em +0x40. Não comprimido: o arquivo é a imagem.
+int fc27_nro_parse_module(const uint8_t *p, size_t n, Fc27Nso *o) {
+    memset(o, 0, sizeof *o);
+    if (n < 0x80 || memcmp(p + 0x10, "NRO0", 4)) return fc27_fail("não é um NRO (assinatura NRO0 ausente em +0x10)");
+    uint32_t size = fc27_rd32(p + 0x18);
+    if (size > n) return fc27_fail("NRO truncado: o cabeçalho diz %u bytes, o arquivo tem %zu", size, n);
+    for (int i = 0; i < 3; i++) {
+        o->seg[i].mem_off = o->seg[i].file_off = fc27_rd32(p + 0x20 + 8 * i);
+        o->seg[i].size = o->seg[i].file_size = fc27_rd32(p + 0x24 + 8 * i);
+        uint64_t end;
+        if (!fc27_add_ok(o->seg[i].file_off, o->seg[i].size, &end) || end > n) return fc27_fail("NRO: o segmento %d passa do fim do arquivo", i);
+        if (i && o->seg[i].mem_off < (uint64_t)o->seg[i - 1].mem_off + o->seg[i - 1].size) return fc27_fail("NRO: o segmento %d sobrepõe o anterior", i);
+    }
+    o->bss_size = fc27_rd32(p + 0x38);
+    memcpy(o->build_id, p + 0x40, 32);
+    fc27_hex(o->build_hex, o->build_id, 16);
+    o->is_nro = 1;
     return 0;
 }
 

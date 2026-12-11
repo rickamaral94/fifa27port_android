@@ -1,15 +1,17 @@
-// Instalação transacional (a ideia do package_import.cpp do BOTW do Amaral, reescrita para o .nup do Peanuts Native):
-//   <root>/current/   a instalação que funciona: game.nup, ident.tsv, COMPLETE e, ao lado do .nup, o que o Peanuts prepara dele
-//                     (<title ID>-work/: código reescrito e biblioteca de shaders; android-pack/)
-//   <root>/staging/   a importação em curso (game.nup, ident.tsv); só vira current/ com COMPLETE gravado e sincronizado
+// Instalação transacional (a ideia do package_import.cpp do BOTW do Amaral, reescrita em C):
+//   <root>/current/   a instalação que funciona: exefs/ (os módulos do jogador), fx/ (os módulos recompilados), nro/, recomp.txt,
+//                     ident.tsv, COMPLETE; e os caches que o runtime gera para esta build (shader-cache/, pipeline-cache/)
+//   <root>/staging/   a preparação em curso; só vira current/ com COMPLETE gravado e sincronizado
 //   <root>/previous/  a instalação anterior, só durante a troca
 // Cancelamento, falta de espaço, falha ou app morto antes do COMPLETE deixam current/ intacta. A troca é feita por renomeações no mesmo
 // sistema de arquivos; fc27_install_recover termina (ou desfaz) uma troca interrompida, e cada passo pode ser refeito.
-// Saves não moram aqui (o Peanuts guarda em files/saves/<title ID>), então nenhuma troca de update os toca.
+// Saves não moram aqui (o runtime os guarda em <root>/../saves/<title ID>), então nenhuma troca de update os toca. A RomFS também não: o
+// runtime a lê dos NSPs escolhidos.
 #include "fc27.h"
 #include "fc27_err.h"
 
 #include <dirent.h>
+#include <ftw.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -17,9 +19,28 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
-void fc27_rm_tree(const char *path);   // ident.c
+const char *const fc27_cache_dirs[] = { "shader-cache", "pipeline-cache", NULL };
 
-const char *const fc27_cache_dirs[] = { "0100C49025D3E000-work", "android-pack", "fc27-cache", NULL };
+static int rm_entry(const char *p, const struct stat *sb, int type, struct FTW *f) { (void)sb; (void)type; (void)f; return remove(p); }
+int fc27_rm_tree(const char *path) {
+    struct stat st;
+    if (lstat(path, &st)) return 0;
+    return nftw(path, rm_entry, 16, FTW_DEPTH | FTW_PHYS);
+}
+
+int fc27_read_file(const char *path, uint8_t **out, size_t *n, size_t max) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return fc27_fail("%s: %s", path, strerror(errno));
+    struct stat st;
+    if (fstat(fd, &st) || (uint64_t)st.st_size > max) { close(fd); return fc27_fail("%s: grande demais ou ilegível", path); }
+    uint8_t *p = malloc(st.st_size ? (size_t)st.st_size : 1);
+    if (!p) { close(fd); return fc27_fail("sem memória para %s", path); }
+    size_t off = 0;
+    while (off < (size_t)st.st_size) { ssize_t r = read(fd, p + off, (size_t)st.st_size - off); if (r <= 0) { free(p); close(fd); return fc27_fail("%s: leitura falhou", path); } off += (size_t)r; }
+    close(fd);
+    *out = p; *n = off;
+    return 0;
+}
 
 static void path2(char *out, size_t cap, const char *a, const char *b) { snprintf(out, cap, "%s/%s", a, b); }
 static int exists(const char *p) { struct stat st; return !lstat(p, &st); }
@@ -31,27 +52,31 @@ static int fsync_path(const char *p, int dir) {
     return rc;
 }
 
-static int write_synced(const char *path, const char *text) {
+int fc27_write_file(const char *path, const void *data, size_t n) {
+    const uint8_t *text = data;
     char tmp[1200]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return fc27_fail("%s: %s", tmp, strerror(errno));
-    size_t n = strlen(text), off = 0;
+    size_t off = 0;
     while (off < n) { ssize_t w = write(fd, text + off, n - off); if (w <= 0) { int e = errno; close(fd); unlink(tmp); return fc27_fail("%s: %s", tmp, strerror(e)); } off += (size_t)w; }
     if (fsync(fd) || close(fd)) { unlink(tmp); return fc27_fail("%s: fsync falhou: %s", tmp, strerror(errno)); }
     if (rename(tmp, path)) { int e = errno; unlink(tmp); return fc27_fail("%s: %s", path, strerror(e)); }
     return 0;
 }
+static int write_synced(const char *path, const char *text) { return fc27_write_file(path, text, strlen(text)); }
+
+uint64_t fc27_test_free_bytes;
 
 int fc27_space_check(const char *dir, uint64_t content, Fc27Space *o) {
     struct statvfs v;
     memset(o, 0, sizeof *o);
     if (statvfs(dir, &v)) return fc27_fail("não foi possível medir o espaço livre em %s: %s", dir, strerror(errno));
-    o->free_bytes = (uint64_t)v.f_bavail * (uint64_t)v.f_frsize;
+    o->free_bytes = fc27_test_free_bytes ? fc27_test_free_bytes : (uint64_t)v.f_bavail * (uint64_t)v.f_frsize;
     uint64_t pct = content / 50, margin = pct > (512ull << 20) ? pct : (512ull << 20);
     o->margin_bytes = margin;
     if (!fc27_add_ok(content, margin, &o->need_bytes)) o->need_bytes = UINT64_MAX;
     if (o->free_bytes < o->need_bytes)
-        return fc27_fail("Espaço insuficiente: a importação precisa de %.2f GiB (%.2f GiB do jogo + %.2f GiB de margem) e há %.2f GiB livres. "
+        return fc27_fail("Espaço insuficiente: a importação precisa de %.2f GiB (%.2f GiB de módulos e recompilação + %.2f GiB de margem) e há %.2f GiB livres. "
                          "A instalação atual foi preservada.", o->need_bytes / 1073741824.0, content / 1073741824.0, margin / 1073741824.0,
                          o->free_bytes / 1073741824.0);
     return 0;
@@ -61,7 +86,7 @@ static int complete(const char *dir) {
     char p[1100];
     path2(p, sizeof p, dir, "COMPLETE"); if (!exists(p)) return 0;
     path2(p, sizeof p, dir, "ident.tsv"); if (!exists(p)) return 0;
-    path2(p, sizeof p, dir, "game.nup"); return exists(p);
+    path2(p, sizeof p, dir, "fx/main.fx"); return exists(p);
 }
 
 int fc27_install_ready(const char *root, Fc27Ident *id) {
@@ -137,9 +162,8 @@ int fc27_install_abort(const char *root) {
 int fc27_install_commit(const char *root, const Fc27Ident *id, int *invalidated) {
     char stg[1100], p[1200];
     path2(stg, sizeof stg, root, "staging");
-    path2(p, sizeof p, stg, "game.nup");
-    if (!exists(p)) return fc27_fail("staging sem game.nup: nada a instalar");
-    if (fsync_path(p, 0)) return fc27_fail("game.nup: fsync falhou: %s", strerror(errno));
+    path2(p, sizeof p, stg, "fx/main.fx");
+    if (!exists(p)) return fc27_fail("staging sem fx/main.fx: nada a instalar");
     char tsv[4096]; if (fc27_ident_tsv(id, tsv, sizeof tsv) < 0) return -1;
     path2(p, sizeof p, stg, "ident.tsv"); if (write_synced(p, tsv)) return -1;
     path2(p, sizeof p, stg, "COMPLETE"); if (write_synced(p, "1\n")) return -1;
@@ -148,4 +172,24 @@ int fc27_install_commit(const char *root, const Fc27Ident *id, int *invalidated)
     if (finish_swap(root, invalidated, what, sizeof what)) return -1;
     char tmp[1100]; path2(tmp, sizeof tmp, root, "tmp"); fc27_rm_tree(tmp);
     return 0;
+}
+
+// Uma instalação mínima só com um main (o programa de teste do runtime): fx/main.fx e ident.tsv em dir. Usada pelo autoteste do app e pela CLI.
+int fc27_install_test_module(const uint8_t *nso, size_t n, const char *dir, char *report, size_t cap) {
+    char p[1100];
+    mkdir(dir, 0755);
+    path2(p, sizeof p, dir, "fx"); mkdir(p, 0755);
+    path2(p, sizeof p, dir, "fx/main.fx");
+    if (fc27_recomp(nso, n, "main", p, report, cap)) return -1;
+    Fc27Ident id; memset(&id, 0, sizeof id);
+    id.verdict = FC27_ID_OK;
+    snprintf(id.platform, sizeof id.platform, "teste");
+    snprintf(id.npdm_name, sizeof id.npdm_name, "fc27-autoteste");
+    snprintf(id.display, sizeof id.display, "autoteste");
+    id.module_count = 1; snprintf(id.modules[0], sizeof id.modules[0], "main");
+    id.main_stack = 0x40000; id.main_prio = 44;
+    char tsv[4096];
+    if (fc27_ident_tsv(&id, tsv, sizeof tsv) < 0) return -1;
+    path2(p, sizeof p, dir, "ident.tsv");
+    return write_synced(p, tsv);
 }

@@ -1,5 +1,5 @@
 # CI do FC 27 Amaral. Só código e dados redistribuíveis: nenhum NSP, chave, executável do jogo, shader derivado ou asset.
-# Os testes usam pacotes sintéticos gerados na hora e um executável ARM64 próprio.
+# Os testes usam pacotes sintéticos gerados na hora (chaves aleatórias) e um programa de teste ARM64 próprio (native/guesttest).
 name: ci
 on:
   push:
@@ -19,12 +19,22 @@ jobs:
       - name: dependências
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q qemu-user-static gcc-aarch64-linux-gnu zlib1g-dev cmake ninja-build
+          sudo apt-get install -y -q qemu-user-static gcc-aarch64-linux-gnu cmake ninja-build
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
-      - name: testes do host (ASan + UBSan)
-        run: scripts/test_native.sh host
-      - name: testes ARM64 sob qemu (carregador + autoteste)
-        run: NDK=$ANDROID_HOME/ndk/$NDK_VERSION scripts/test_native.sh arm64
+      - name: host, ARM64 sob qemu (runtime + ponta a ponta)
+        run: scripts/test_native.sh
+      - name: host com ASan + UBSan
+        run: FC27_OUT=build/test-san scripts/test_native.sh --sanitize
+      - name: logs (só em falha)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-dos-testes
+          path: |
+            build/test*/*.log
+            build/test*/guest/**/*.out
+            build/test*/guest/**/*.log
+          if-no-files-found: ignore
 
   apk:
     needs: testes
@@ -38,20 +48,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-      - name: SDK do Android, zsh, rsync
+      - name: SDK do Android
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q zsh rsync ninja-build
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "cmake;3.22.1" "platforms;android-36" "build-tools;35.0.0" >/dev/null
-      - name: cache do stage do Peanuts
-        uses: actions/cache@v4
-        with:
-          path: build/stagework
-          key: stage-${{ hashFiles('.gitmodules') }}-${{ github.sha }}
-          restore-keys: stage-${{ hashFiles('.gitmodules') }}-
+          sudo apt-get install -y -q ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" >/dev/null
       - name: chave de assinatura (opcional, secrets do repositório)
         env:
           FC27_KEYSTORE_B64: ${{ secrets.FC27_KEYSTORE_B64 }}
@@ -77,12 +78,10 @@ jobs:
             build/fc27-amaral-*.apk
             build/fc27-amaral-*.apk.sha256
           if-no-files-found: error
-      - name: logs do build (só em falha)
+      - name: log do Gradle (só em falha)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-do-build
-          path: |
-            build/gradle.log
-            build/stage.log
+          name: log-do-gradle
+          path: build/gradle.log
           if-no-files-found: ignore

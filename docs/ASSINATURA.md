@@ -22,6 +22,9 @@ FC27_KEYSTORE=/caminho/fc27-amaral.p12 FC27_KEY_ALIAS=fc27-amaral FC27_KEYSTORE_
 ANDROID_HOME=~/Android/Sdk scripts/build_apk.sh
 ```
 
+O Gradle lê as mesmas variáveis (`android/app/build.gradle`), então `./gradlew :app:assembleRelease` dentro de `android/`
+também assina com a chave fixa.
+
 Sem essas variáveis, o script gera `fc27-amaral-<versão>-NAO-ASSINADO-PELA-CHAVE-FIXA.apk`. Ele serve para testar,
 mas não atualiza uma instalação feita com a chave fixa.
 

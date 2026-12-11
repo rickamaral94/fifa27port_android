@@ -1,69 +1,58 @@
-# Teste no Odin 2 Portal Pro — passos curtos
+# Teste no Odin 2 Portal Pro
 
-## Antes de começar
+Leva uns 15 minutos. O objetivo desta versão é saber **até onde o FC 27 real vai** no runtime próprio e qual é o
+primeiro serviço que falta. Ainda não há imagem nem som do jogo (ver [ARQUITETURA.md](ARQUITETURA.md)).
 
-Deixe no armazenamento interno ou no microSD (não na nuvem):
+O Peanuts Native pode continuar instalado: este app é outro (`io.github.rickamaral94.fc27`) e não usa nada dele.
 
-- o NSP base do FC 27;
-- o NSP de update, de preferência o **1.8f.2caf**;
-- `prod.keys` e, se tiver, `title.keys`;
-- o firmware do seu console, em pasta ou `.zip`, da mesma versão das chaves.
+## 1. Instalar
 
-Espaço livre: o RomFS do jogo tem cerca de 32 GB. O app informa o número exato antes de começar; reserve uns 50 GB.
+1. Copie `fc27-amaral-<versão>.apk` para o Odin e instale. Se uma versão 0.1.0 estiver instalada, a 0.2.0 atualiza
+   por cima (mesma chave). Confira antes, se quiser: `sha256sum -c fc27-amaral-<versão>.apk.sha256`.
+2. Abra **FC 27 Amaral**.
 
-## 1. Instalar e conferir
+## 2. Autoteste do runtime
 
-1. Confira o SHA-256 do APK com o arquivo `.sha256` que vem junto.
-2. Instale e abra **FC 27 Amaral**.
-3. Toque em **Autoteste ARM64**. O resultado esperado é `FC27-SELFTEST ok` e depois
-   `primeiro serviço ausente: svc 0x7f`.
+1. Toque em **Autoteste do runtime**. Abre a tela do jogo, que roda o programa de teste ARM64 do APK pelo mesmo
+   caminho do jogo (recompilação → carregador → execução nativa).
+2. Esperado, em poucos segundos: **AUTOTESTE APROVADO** e `resultado: terminou (ExitProcess)`.
+3. Anote também a primeira linha (`host: página …, TLS_SLOT_APP …, contador … Hz`). O esperado no Odin é página 4096,
+   slot livre e 19200000 Hz.
+4. Toque em **Voltar** (ou B).
 
-## 2. Importar
+Se reprovar, pare aqui e exporte o diagnóstico (passo 5).
 
-1. Escolha o **NSP base**, o **NSP de update** e o **prod.keys**.
-2. Toque em **Preparar jogo** e anote a linha da versão identificada, por exemplo
-   `1.8f.2caf (v655360)`.
-3. Toque em **Cancelar** por volta de 20%. A mensagem deve dizer que a instalação anterior foi mantida.
-4. Prepare de novo até o fim. Feche o app pela tela de recentes, reabra e confira se aparece
-   **Pronto para jogar** sem importar de novo.
+## 3. Preparar o jogo
 
-## 3. Primeira partida com o driver do sistema
+1. **Escolher o NSP do jogo-base**, **Escolher o NSP do update** e **Escolher prod.keys** (o `title.keys` só se o NSP
+   não trouxer o ticket).
+2. **Preparar jogo**. O app identifica a cópia (versão, Build IDs, NRO do renderizador), extrai o ExeFS e o NRO e
+   recompila os módulos. A RomFS não é copiada. Anote:
+   - o resultado da identificação (versão, `main`, `sdk`, módulos);
+   - quanto tempo levou;
+   - se aparecer uma pergunta sobre build desconhecida ou só base, o que ela dizia.
+3. Teste a interrupção uma vez: toque em **Preparar jogo** de novo e em **Cancelar** no meio. A tela deve dizer que a
+   instalação atual foi preservada, e **Jogar** continua disponível.
 
-1. Toque em **Configurações do runtime**:
-   - permita o **acesso a todos os arquivos**;
-   - em **Firmware**, adicione o seu;
-   - em **GPU driver**, deixe o **driver do sistema**.
-2. Toque em **Jogar**. Na primeira vez, o build leva de 5 a 40 minutos.
-3. Vá até o menu e comece uma **Partida Clássica**.
-4. Se travar, anote em que tela travou e exporte o diagnóstico. Segundo o Peanuts, no Thor esse driver cai ao
-   carregar a partida.
+## 4. Jogar
 
-## 4. Mesma partida com o Turnip
+1. Toque em **Jogar**. A tela do jogo inicia o runtime sobre a instalação.
+2. Espere a tela mostrar o resultado. Anote o bloco inteiro:
+   - `resultado` (o esperado hoje é `parou no primeiro ausente`);
+   - `marco`;
+   - `primeiro ausente` (por exemplo, `serviço fsp-srv`);
+   - `onde`;
+   - `svcs`, `ipc`, `threads`, `serviços`.
+3. **Voltar**.
 
-1. Em **Configurações do runtime › GPU driver**, baixe e escolha o Turnip (27.0.0-R2 ou mais novo).
-2. Jogue uma Partida Clássica completa, com intervalo e volta ao menu, usando os controles do Odin.
-3. Confira:
-   - analógicos, direcional, gatilhos, passe, chute, troca de jogador e pausa;
-   - em **Controles** do runtime, se o controle integrado aparece **uma vez só**;
-   - se há como, conecte um segundo controle e veja se o jogo continua;
-   - mude uma preferência (por exemplo, **Console mode › Handheld**), feche o app e confira se ela continua
-     marcada.
-4. Com um cronômetro, meça 1 minuto real e anote quanto o relógio da partida andou.
-5. Observe se o som acompanha a imagem: chute e torcida.
+## 5. Controles
 
-## 5. Diagnóstico
+Na seção **Controles**, confira se o controle integrado aparece **uma vez** (com `[N entradas do Android]` se o
+Android o divide). Escolha-o em **Escolher o controle preferido**, feche o app pela lista de recentes e abra de novo:
+o preferido deve continuar marcado.
 
-Depois de cada etapa, toque em **Exportar diagnóstico** e salve o `.zip`. Ele não leva chaves, caminhos dos seus
-arquivos nem e-mails.
+## 6. Exportar diagnóstico
 
-Mande os `.zip` com estas anotações:
-
-- driver usado;
-- até onde chegou;
-- o que travou;
-- minutos de partida por minuto real.
-
-## Opcional
-
-Se o Peanuts Native 0.2.0 estiver instalado no mesmo Odin, rode a mesma partida nele e exporte o log, para
-comparar.
+**Exportar diagnóstico** grava um `.zip` (sem chaves e sem caminhos do seu armazenamento) com o resumo do aparelho,
+o `ident.tsv`, o `recomp.txt` (o que a recompilação fez em cada módulo), o `fc27.log` com os marcos e os logs do
+runtime. Mande o `.zip` e as anotações dos passos 2 a 5.

@@ -1,9 +1,8 @@
-// fc27core: o núcleo próprio do FC 27 Amaral (identificação da build, instalação transacional, diagnóstico).
-// C11 puro. A leitura de NSP/NCA/RomFS é a do libnximport do Peanuts Native (third_party/peanuts-native/dm/peanuts/import, MIT),
-// usada pela API pública dele (nximport.h). Nada aqui conhece chaves além do caminho do prod.keys que repassa ao nximport.
+// fc27core: o núcleo do FC 27 Amaral do lado do app — módulos do Switch (NSO/NRO/NPDM), recompilação AOT (.fx), identificação da cópia do
+// jogador, preparação transacional e diagnóstico. A leitura de NSP/XCI/NCA/RomFS é o nximport (native/nximport, do BOTW do Amaral, MIT).
 //
-// Convenções: toda função devolve 0 em sucesso e -1 em falha, com o motivo em fc27_last_error() (thread-local, em português).
-// Tamanhos e offsets são de 64 bits. Nenhuma mensagem contém valores de chaves.
+// Convenções: 0 em sucesso, -1 em falha com o motivo em fc27_last_error() (thread-local, em português). Tamanhos e offsets de 64 bits.
+// Nenhuma mensagem contém valores de chaves.
 #ifndef FC27_H
 #define FC27_H
 
@@ -14,114 +13,126 @@
 extern "C" {
 #endif
 
-#define FC27_TITLE_ID        0x0100C49025D3E000ull   // EA SPORTS FC 27, Switch 1 (ficha do Peanuts Native)
+#define FC27_TITLE_ID        0x0100C49025D3E000ull   // EA SPORTS FC 27, Switch 1
 #define FC27_UPDATE_TITLE_ID 0x0100C49025D3E800ull
 #define FC27_NRO_NAME        "Engine.Render.Core2.PlatformNvn.nro"
 
 const char *fc27_last_error(void);
+int fc27_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// Módulos executáveis (NSO, NRO, NPDM). Só cabeçalhos e segmentos; nada é executado aqui.
+// Módulos executáveis (formatos públicos documentados no switchbrew)
 typedef struct Fc27Segment { uint32_t file_off, mem_off, size, file_size; } Fc27Segment;
 typedef struct Fc27Nso {
-    char name[64];             // nome do módulo no cabeçalho (pode vir vazio)
+    char name[64];
     uint8_t build_id[32];
-    char build_hex[33];        // os 16 primeiros bytes em hex minúsculo: a forma que o Peanuts usa nos perfis
-    uint32_t flags;            // bits 0-2: segmento comprimido (LZ4); bits 3-5: segmento com hash
+    char build_hex[33];        // os 16 primeiros bytes do build ID, hex minúsculo
+    uint32_t flags;            // bits 0-2: segmento comprimido (LZ4); bits 3-5: segmento com SHA-256
     Fc27Segment seg[3];        // text, ro, data
     uint32_t bss_size;
     uint8_t hash[3][32];
+    int is_nro;
 } Fc27Nso;
 int fc27_nso_parse(const uint8_t *p, size_t n, Fc27Nso *out);
-// Só o cabeçalho (os 256 primeiros bytes bastam): build ID, nome, segmentos, sem conferir que cabem no arquivo
 int fc27_nso_parse_header_only(const uint8_t *p, size_t n, Fc27Nso *out);
-// Descomprime e confere (SHA-256 quando o NSO declara) os três segmentos para uma imagem contígua. *image é malloc; *image_size inclui o bss.
-int fc27_nso_load(const uint8_t *p, size_t n, const Fc27Nso *h, uint8_t **image, size_t *image_size);
+// NRO: mesmo descritor (segmentos sem compressão, offsets no arquivo = offsets na memória)
+int fc27_nro_parse_module(const uint8_t *p, size_t n, Fc27Nso *out);
+// Imagem contígua (text, ro, data; bss zerado) com os segmentos descomprimidos e conferidos. *image é malloc.
+int fc27_module_load(const uint8_t *p, size_t n, const Fc27Nso *h, uint8_t **image, size_t *image_size);
+long fc27_lz4_decompress(const uint8_t *src, size_t slen, uint8_t *dst, size_t dlen);
+void fc27_sha256(const void *p, size_t n, uint8_t out[32]);
 
-typedef struct Fc27Npdm { char name[17]; uint64_t program_id; uint8_t flags; uint32_t main_thread_stack; } Fc27Npdm;
+typedef struct Fc27Npdm { char name[17]; uint64_t program_id; uint8_t flags; uint8_t main_prio, main_core; uint32_t main_thread_stack; } Fc27Npdm;
 int fc27_npdm_parse(const uint8_t *p, size_t n, Fc27Npdm *out);
 
 typedef struct Fc27Nro { uint32_t size; uint8_t build_id[32]; char build_hex[33]; } Fc27Nro;
 int fc27_nro_parse(const uint8_t *p, size_t n, Fc27Nro *out);
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// Perfis conhecidos (gerados do perfil do Peanuts Native: dm/games/0100C49025D3E000/game.tsv, ver tools/gen_profiles.py)
+// Recompilação AOT: NSO/NRO → .fx (fx.h). report recebe um resumo legível (estatísticas, ilhas, traps). Determinística.
+int fc27_recomp(const uint8_t *src, size_t n, const char *name, const char *out_path, char *report, size_t cap);
+// O mesmo em memória: *out é malloc (o .fx inteiro)
+extern int fc27_recomp_force_traps;   // só para testes do caminho de trap
+int fc27_recomp_mem(const uint8_t *src, size_t n, const char *name, uint8_t **out, size_t *out_size, char *report, size_t cap);
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Builds conhecidas do FC 27 (Switch 1). São fatos de identificação (versão do CNMT e build IDs dos módulos), registrados em
+// data/fc27_builds.tsv com a fonte de cada linha.
 typedef struct Fc27Build {
     uint32_t version;          // versão do CNMT do update (v655360…)
     const char *display;       // 1.8f.2caf…
     const char *main_build;    // build ID do main (32 hex)
     const char *sdk_build;
-    int fps_lock;              // 1: o Peanuts tem a linha do regulador de quadros desta build (60 fps na velocidade certa)
-    const char *status;        // o que o Peanuts publicou sobre esta build (texto curto)
+    const char *note;
 } Fc27Build;
-int fc27_builds(const Fc27Build **out);   // → quantidade
+int fc27_builds(const Fc27Build **out);
 const Fc27Build *fc27_build_by_main(const char *main_hex);
 const Fc27Build *fc27_build_by_version(uint32_t version);
-const char *fc27_profile_source(void);    // commit do Peanuts Native de onde a tabela veio
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// Identificação: o que o jogador escolheu
+// Identificação
 enum {
-    FC27_ID_OK = 0,              // base (+ update) do FC 27 de Switch 1, build conhecida pelo perfil
-    FC27_ID_UNKNOWN_BUILD = 1,   // FC 27 de Switch 1, mas a build do main não está no perfil: segue com o perfil genérico (30 fps), registrada
-    FC27_ID_BASE_ONLY = 2,       // só a base: o perfil publicado é das updates; o app mostra isso
+    FC27_ID_OK = 0,              // base (+ update) do FC 27 de Switch 1, build conhecida
+    FC27_ID_UNKNOWN_BUILD = 1,   // FC 27 de Switch 1, build do main fora da lista: identificação concluída e registrada
+    FC27_ID_BASE_ONLY = 2,       // só a base, de build fora da lista
     FC27_ID_MISMATCH = 3,        // update de outro jogo, ou base e update trocados
-    FC27_ID_WRONG_GAME = 4,      // não é o FC 27
+    FC27_ID_WRONG_GAME = 4,
     FC27_ID_SWITCH2 = 5,         // edição de Switch 2 (outro alvo)
-    FC27_ID_ERROR = 6,           // não deu para ler (chaves, arquivo, formato): ver message
+    FC27_ID_ERROR = 6,
 };
+#define FC27_MAX_MODULES 14
 typedef struct Fc27Ident {
-    int verdict;                       // FC27_ID_*
-    char platform[16];                 // "switch1", "switch2" ou "?"
-    char name[128];                    // do NACP, quando houver
+    int verdict;
+    char platform[16];
     char base_tid[17], update_tid[17];
     uint32_t base_version, update_version;
     int has_update;
-    char display[32];                  // versão de exibição (do perfil) ou "v<N>"
+    char display[32];
     char main_build[33], sdk_build[33];
-    char npdm_name[17]; char npdm_program[17];
+    int module_count; char modules[FC27_MAX_MODULES][16];   // ExeFS na ordem de carga (rtld, main, subsdk*, sdk)
+    char module_builds[FC27_MAX_MODULES][33];
+    int has_rtld;
+    char npdm_name[17]; char npdm_program[17]; uint32_t main_stack; uint8_t main_prio, main_core;
     int nro_found; char nro_build[33]; uint64_t nro_size; char nro_path[256];
-    int nrr_count;
-    int fps_lock;                      // a build tem a linha de 60 fps no perfil
-    uint64_t content_size;             // tamanho do conteúdo como o .nup vai guardar (estimativa do CNMT, base + update)
-    char message[768];                 // explicação em português para a tela e o log
+    int nrr_count; int romfs_files; uint64_t romfs_bytes;
+    uint64_t exefs_bytes;
+    char message[768];
 } Fc27Ident;
-// keys: caminho do prod.keys (title.keys ao lado é lido junto). update pode ser NULL. work: pasta temporária (o ExeFS é extraído lá e apagado).
-int fc27_identify(const char *keys, const char *base, const char *update, const char *work, Fc27Ident *out);
-// Classificação pura (sem arquivos), usada pelo fc27_identify e pelos testes.
 void fc27_classify(Fc27Ident *id);
-// Linhas "chave\tvalor" para ident.tsv e o diagnóstico (sem chaves, sem caminhos do usuário)
 int fc27_ident_tsv(const Fc27Ident *id, char *out, size_t cap);
 int fc27_ident_read_tsv(const char *path, Fc27Ident *out);
 
+// Os arquivos escolhidos (caminhos de leitura: no Android, /proc/self/fd/N do seletor). update e title_keys podem ser NULL.
+typedef struct Fc27Inputs { const char *prod_keys, *title_keys, *base, *update; } Fc27Inputs;
+int fc27_identify(const Fc27Inputs *in, Fc27Ident *out);
+
 // ---------------------------------------------------------------------------------------------------------------------------
-// Instalação transacional em <root>: current/ (a instalação que funciona), staging/ (a que está sendo feita), previous/ (só durante a troca)
+// Preparação: identifica, extrai o ExeFS e o NRO do renderizador para staging/, recompila cada módulo para staging/fx/<nome>.fx e grava o
+// relatório da recompilação. A RomFS (~32 GB) não é copiada: o runtime a lê dos NSPs. progress(stage, done, total) a cada etapa/bloco;
+// devolve não zero para cancelar. stage: 0 identificar, 1 extrair, 2 recompilar.
+// Termina com a troca transacional (staging → current): *invalidated recebe quantos caches da build anterior foram apagados.
+// Cancelado (cb devolveu não zero) ou falha: staging/ apagada, current/ intacta, -1 com o motivo.
+typedef int (*Fc27Progress)(void *ctx, int stage, uint64_t done, uint64_t total);
+int fc27_prepare(const Fc27Inputs *in, const char *root, Fc27Progress cb, void *ctx, Fc27Ident *id_out, int *invalidated);
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Instalação transacional em <root>: current/ (a que funciona), staging/ (a que está sendo feita), previous/ (só durante a troca)
 typedef struct Fc27Space { uint64_t free_bytes, need_bytes, margin_bytes; } Fc27Space;
-// need = conteúdo + margem max(512 MiB, 2%). Devolve 0 se cabe, -1 com a mensagem exata se não cabe ou se statvfs falhar.
 int fc27_space_check(const char *dir, uint64_t content, Fc27Space *out);
-// Termina ou desfaz uma troca interrompida (app morto). Devolve o que fez em *what (texto curto) e 0; -1 só em erro de disco.
+extern uint64_t fc27_test_free_bytes;   // testes: finge este espaço livre (0: o real)
 int fc27_install_recover(const char *root, char *what, size_t cap);
-// Cria staging/ vazia (apaga um staging antigo). current/ não é tocada.
 int fc27_install_begin(const char *root);
-// Fecha o staging: grava ident.tsv e COMPLETE com fsync, depois troca current ← staging. Se a build do main mudou, apaga em current/
-// os caches derivados (pastas listadas em fc27_cache_dirs), nunca os saves. *invalidated recebe quantos caches foram apagados.
 int fc27_install_commit(const char *root, const Fc27Ident *id, int *invalidated);
-// Cancela: apaga staging/. current/ fica intacta.
 int fc27_install_abort(const char *root);
-// 1 se current/ tem uma instalação completa (COMPLETE + ident.tsv + game.nup)
 int fc27_install_ready(const char *root, Fc27Ident *id_or_null);
-extern const char *const fc27_cache_dirs[];   // nomes, relativos a current/, dos caches que dependem da build
+int fc27_install_test_module(const uint8_t *nso, size_t n, const char *dir, char *report, size_t cap);
+extern const char *const fc27_cache_dirs[];
+int fc27_rm_tree(const char *path);
+int fc27_write_file(const char *path, const void *p, size_t n);   // tmp + fsync + rename
+int fc27_read_file(const char *path, uint8_t **p, size_t *n, size_t max);
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// Diagnóstico: tira do texto o que é privado. allow: build IDs que podem aparecer (32 hex cada, separados por espaço; NULL = só os do perfil).
-// Remove: valores hex de 32+ dígitos fora da lista (chaves, rights IDs, title keys), linhas com nomes de chave, caminhos do armazenamento do
-// usuário (fica só a extensão), e-mails. Devolve o tamanho escrito (sem o NUL) ou -1 se cap não basta.
 long fc27_redact(const char *in, size_t n, const char *allow, char *out, size_t cap);
-
-// ---------------------------------------------------------------------------------------------------------------------------
-// Autoteste ARM64 (selftest.c): carrega um NSO próprio (native/arm64test) pelo caminho do jogo e o executa. variant 0: caminho completo;
-// variant 1: o executável pede um serviço que não existe. Devolve 0 (ExitProcess), 1 (parou e registrou o primeiro serviço ausente) ou -1.
-int fc27_selftest_run(const uint8_t *nso, size_t n, int variant, char *report, size_t cap);
 
 #ifdef __cplusplus
 }

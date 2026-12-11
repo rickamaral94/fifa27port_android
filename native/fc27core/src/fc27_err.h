@@ -5,8 +5,8 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#include "fc27.h"
 
-int fc27_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // grava a mensagem e devolve -1
 
 static inline uint32_t fc27_rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static inline uint64_t fc27_rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }

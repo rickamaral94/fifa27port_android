@@ -1,0 +1,65 @@
+// O app FC 27 Amaral: Java puro (sem AndroidX) + libfc27.so (native/CMakeLists.txt com FC27_APP=ON), só arm64-v8a.
+// Versão: o arquivo VERSION na raiz. Assinatura fixa (o mesmo certificado em todas as versões): FC27_KEYSTORE, FC27_KEY_ALIAS e
+// FC27_KEYSTORE_PASS no ambiente; sem elas o release sai com a chave de debug (para testar, não atualiza uma instalação da chave fixa).
+plugins { id 'com.android.application' }
+
+def root = rootProject.projectDir.parentFile
+def ver = new File(root, 'VERSION').text.trim()
+def (vx, vy, vz) = ver.tokenize('.').collect { it as int }
+def ks = System.getenv('FC27_KEYSTORE')
+
+android {
+    namespace 'io.github.rickamaral94.fc27'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'io.github.rickamaral94.fc27'
+        minSdk 29
+        targetSdk 35
+        versionCode vx * 1000000 + vy * 1000 + vz
+        versionName ver
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake {
+                arguments '-DFC27_APP=ON', '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                targets 'fc27'
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path new File(root, 'native/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+    signingConfigs {
+        fixed {
+            if (ks) {
+                storeFile file(ks)
+                storeType 'pkcs12'
+                storePassword System.getenv('FC27_KEYSTORE_PASS')
+                keyAlias System.getenv('FC27_KEY_ALIAS') ?: 'fc27-amaral'
+                keyPassword System.getenv('FC27_KEYSTORE_PASS')
+                enableV1Signing false
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig ks ? signingConfigs.fixed : signingConfigs.debug
+        }
+    }
+    sourceSets {
+        main { assets.srcDirs += [project.findProperty('fc27Assets') ?: new File(buildDir, 'fc27-assets').path] }
+    }
+    packaging { jniLibs { useLegacyPackaging false } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint { abortOnError false; checkReleaseBuilds false }
+}

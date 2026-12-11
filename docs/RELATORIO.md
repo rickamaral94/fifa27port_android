@@ -1,80 +1,64 @@
-# Relatório de estado — versão 0.1.0
+# Relatório de estado — versão 0.2.0
 
-Cada resultado está numa de três colunas, conforme onde foi obtido:
+A 0.2.0 troca o desenho: em vez de empacotar o runtime do Peanuts Native (0.1.0), o app tem o próprio caminho de
+port por recompilação e o próprio runtime ([ARQUITETURA.md](ARQUITETURA.md)).
+
+Cada resultado está numa de três colunas:
 
 - **Odin:** verificado no AYN Odin 2 Portal Pro do dono do projeto;
-- **Outro hardware:** verificado aqui, num PC Linux x86_64 e em ARM64 emulado por `qemu-aarch64`;
-- **Publicado:** o que as referências afirmam, sem verificação nossa.
+- **Outro hardware:** verificado aqui: PC Linux x86_64 e ARM64 emulado (`qemu-aarch64 -cpu max`, binários do NDK
+  28.2), e na CI do GitHub;
+- **Publicado:** o que as referências afirmam sobre o runtime **delas**, sem verificação nossa.
 
-Até esta versão, **nada foi executado no Odin**. Faltam o aparelho e os arquivos do jogo. Esta coluna será
-preenchida com os diagnósticos exportados no teste de [TESTE-NO-ODIN.md](TESTE-NO-ODIN.md).
+**Nada foi executado no Odin até esta versão.** Esta coluna será preenchida com o diagnóstico do teste em
+[TESTE-NO-ODIN.md](TESTE-NO-ODIN.md).
 
-## APK e importador
-
-| Critério | Odin | Outro hardware | Publicado |
-|---|---|---|---|
-| APK arm64-v8a, `io.github.rickamaral94.fc27`, assinado com a chave fixa | — | ✅ build 0.1.0 (1000). SHA-256 e certificado abaixo. `aapt2` confirma `native-code: arm64-v8a` e a activity inicial `Fc27Activity`. | — |
-| Identificação: plataforma, base, update, Title ID, versão, Build IDs e NRO | — | ✅ NSPs sintéticos (testes `ident`): OK, build desconhecida, só base, mistura de builds, base e update trocados, update de outro jogo, outro jogo, Switch 2, chaves erradas (sem vazar o valor), arquivo inexistente | — |
-| Leitura em blocos, offsets de 64 bits, espaço livre, área temporária | — | ✅ Testes `install` e `space`: contas acima de 4 GiB e perto de 2⁶⁴; a falta de espaço é recusada antes de escrever | — |
-| Cancelar e faltar espaço preservam a instalação que funciona | — | ✅ Cancelamento no meio da escrita do `.nup` (pelo callback de progresso); staging incompleto descartado; queda simulada entre as duas renomeações seguida de recuperação | — |
-| Reabrir sem reimportar | — | ✅ `fc27_install_ready` com a instalação promovida | — |
-| Trocar o update preserva saves e invalida caches | — | ✅ Mesma build: caches mantidos. Build nova: caches invalidados e save preservado (teste). No app, o pack do runtime (`packs/<TID>`) também é apagado quando o `main` muda. | — |
-| Diagnóstico sem dados privados | — | ✅ Teste `redact`: chaves, caminhos `/storage`, `/sdcard` e `content://`, e-mails e hexadecimais longos saem; Build IDs conhecidas ficam | — |
-
-## Carregador ARM64 (executável próprio)
+## APK
 
 | Critério | Odin | Outro hardware | Publicado |
 |---|---|---|---|
-| NSO próprio: LZ4, SHA-256, MOD0, relocações, SVC, TPIDRRO, proteções e `ExitProcess` | — (botão **Autoteste ARM64**) | ✅ qemu-aarch64 `-cpu max`, com o NSO do clang do NDK e com o do GCC: soma `872d4cfe6e9a6270`, 8 SVCs atendidos | — |
-| Marco "primeiro serviço ausente" | — | ✅ variante 1: `primeiro serviço ausente: svc 0x7f` | — |
+| APK arm64-v8a, `io.github.rickamaral94.fc27`, chave fixa | — | ✅ 0.2.0 (2000). Certificado `29:1F:A8:7A:…:C3:82:50`, o mesmo da 0.1.0. `libfc27.so` alinhada a 16 KB. Só código e dados redistribuíveis: a `libfc27.so`, o programa de teste e os textos de licença. | — |
+| Roda sem os apps de referência instalados | — | ✅ Nenhuma dependência de outro pacote; nenhum código de referência (ver [NOTICE.md](../NOTICE.md)). | — |
 
-## Boot, menu e partida (FC 27 real)
+## Importador e instalação
 
-| Critério | Odin | Outro hardware | Publicado (Peanuts, perfil `0100C49025D3E000`) |
+| Critério | Odin | Outro hardware | Publicado |
 |---|---|---|---|
-| Log com Build ID, backend, módulos e último marco | — | — | O runtime registra `main`, `sdk`, o NRO, o driver e o regulador em `logs/<TID>-*.log`. O diagnóstico do app junta esses logs. |
-| `Engine.Render.Core2.PlatformNvn.nro` e carregamento dinâmico | — | ✅ a identificação acha o NRO no RomFS sintético e lê o Build ID | O NRO é recolhido do RomFS e reescrito com os módulos. |
-| Estádio com imagem e som | — | — | AYN Thor (8 Gen 2), 1.8f.2caf, Turnip 27.0.0-R2: estádio, torcida, apresentação e partida. |
-| Partida clássica offline completa | — | — | Thor, 1.8f.2caf, Turnip R2: **primeiro tempo inteiro** sem crash. O Mac chegou a 67 minutos de jogo. Não há partida completa até o fim publicada. |
-| Driver do sistema × Turnip | — | — | Driver do sistema (Qualcomm 27/12/23): menus a 57–60 fps; cai ao carregar a partida. Turnip R2 e R5: funcionam. |
-| Segundo controle | — | — | Crash corrigido (issue #239, `account::GetUserId`), ainda não reverificado num telefone. |
-| 60 fps com o relógio certo | — | — | Thor, 1.8f.2caf: 59,6–59,8 fps numa partida, com a linha `fps_lock`. Sem a linha: 30 fps na velocidade certa. A torcida "treme" a 60 (em aberto). |
+| Identificação: plataforma, base, update, Title ID, versão, Build IDs, módulos, NRO | — | ✅ `fc27_tests` com NSPs sintéticos: build conhecida (1.8f.2caf), build desconhecida (registrada com o Build ID), só base, outro jogo, update de outro jogo, Switch 2, chaves inexistentes | — |
+| Leitura em blocos, offsets de 64 bits | — | ✅ `nximport_tests` (44 testes, inclusive leituras perto de 4 GiB e além) | — |
+| Espaço livre, área temporária, troca transacional | — | ✅ `prepara_cancela_falta_espaco_e_troca_update` | — |
+| Cancelar ou faltar espaço preserva a instalação que funciona | — | ✅ Cancelamento na recompilação e falta de espaço simulada: `current/` intacta, `staging/` apagada | — |
+| Reabrir sem preparar de novo | — | ✅ `fc27_install_ready` | — |
+| Trocar o update preserva saves e invalida os caches afetados | — | ✅ Build nova do `main`: cache apagado, save mantido | — |
+| Diagnóstico sem dados privados | — | ✅ `diagnostico_sem_dados_privados` | — |
 
-## Desempenho
+## Recompilação e runtime
 
-Ainda não medido. A meta é uma sessão de 10 minutos ou mais no Odin, registrando:
+| Critério | Odin | Outro hardware | Publicado |
+|---|---|---|---|
+| Recompilação: svc, TPIDRRO, TPIDR_EL0, CNTPCT; ilhas; traps; determinística | — | ✅ `recomp_stubs_e_relatorio`, `recomp_traps`: codificação de cada stub conferida palavra por palavra | — |
+| Carregador com executável ARM64 próprio (antes dos módulos reais) | — | ✅ `native/guesttest` sob qemu: relocações, `.data`/`.bss`, TLS, `tpidr_el0`, heap, `QueryMemory`, relógio, `MapMemory`, 11 threads, mutex com contenção (8000 incrementos), condvar, `WaitForAddress`/`SignalToAddress`, eventos com prazo, `sm:` em TIPC e em CMIF com domínio, `ExitProcess`. 25 execuções seguidas sem falha | — |
+| Sites desviados por trap (o caso do `main` de 186 MB) | — | ✅ O mesmo programa com todos os sites e com metade deles por trap | — |
+| Registrar módulo, etapa e primeiro serviço ausente | — | ✅ `serviço fsp-srv` com `main+0xdfc`; `svc 0x7f`; falha de memória com `main+0x…` | — |
+| Ponta a ponta: NSP → preparar → executar | — | ✅ NSP sintético com o programa de teste como `main`, mais NRO e `.nrr` na RomFS: `fc27 prepare` → `fc27 run` | — |
+| `Engine.Render.Core2.PlatformNvn.nro` e carregamento dinâmico | — | ⚠️ O NRO é achado, extraído e recompilado. Carregá-lo depende do `ro`/`ldr:ro`, que ainda não existe. | O NRO é carregado pelo jogo em runtime. |
+| Boot do FC 27 real até o primeiro ausente | — | — | — |
+| Log com Build ID, backend, módulos e último marco | — | ✅ Log do runtime e `recomp.txt`. Ainda não há backend gráfico. | — |
 
-- FPS e frametime p50, p95 e p99;
-- pico de RAM;
-- cache frio contra cache aquecido;
-- CPU e GPU;
-- relógio da partida por minuto real.
+## Partida, gráficos, áudio e desempenho
 
-O runtime já tem instrumentação de tempo de quadro: com `DM_NVN_TSV` no ambiente do jogo, ele grava uma linha por
-quadro e, a cada 300 quadros, um resumo com p50, p95 e máximo (`dm/gfx/nvn/hle_nvn.c`). Na próxima rodada:
-- ligar essa instrumentação pelo app;
-- calcular o p99 a partir das linhas por quadro;
-- somar o pico de RAM (`/proc/self/status`, VmHWM) ao diagnóstico.
+| Critério | Odin | Outro hardware | Publicado (Peanuts Native, perfil `0100C49025D3E000`) |
+|---|---|---|---|
+| Estádio com imagem e som | — | — (faltam NVN → Vulkan, shaders e áudio) | AYN Thor (8 Gen 2), 1.8f.2caf, Turnip 27.0.0-R2: estádio, torcida, apresentação. |
+| Partida clássica offline completa, controles, placar, intervalo, volta ao menu | — | — | Thor, 1.8f.2caf, Turnip R2: primeiro tempo inteiro. Nenhuma partida completa publicada. |
+| Driver do sistema × Turnip | — | — | Driver do sistema Qualcomm (27/12/23): menus a 57–60 fps; cai ao carregar a partida. Turnip R2 e R5 funcionam. |
+| Controle integrado reconhecido uma vez, preferido salvo | — | ✅ No app (`Controls.java`): agrupado por descritor, preferido em SharedPreferences. O serviço `hid` ainda não existe. | — |
+| 720p/30 fps, sessão de 10 min, p50/p95/p99, RAM, cache frio/quente, CPU/GPU | — | — | — |
 
-O valor publicado é do Thor com 16 GB. O Odin 2 Portal Pro tem 12 GB, e o perfil reserva 7 GiB de memória do jogo
-(`mem_reserve 0x1c0000000`). O README do Peanuts recomenda 12 GB.
+## Comandos de verificação
 
-## Build entregue
-
-| Item | Valor |
-|---|---|
-| Arquivo | `fc27-amaral-0.1.0.apk` |
-| SHA-256 do APK | `ver o .sha256 ao lado do APK e a mensagem do commit/CI` |
-| Certificado (SHA-256) | `29:1F:A8:7A:DD:53:5F:EA:4C:DB:43:A6:6A:AA:00:F6:82:5E:C7:24:B2:1C:61:E7:29:FC:56:98:29:C3:82:50` |
-| Runtime | Peanuts Native `0aa7a8dbda9d9314033239b3be1ef3b5f0c78775` |
-| Testes | host: 79 verificações, 0 falhas (ASan + UBSan); ARM64/qemu: 82 verificações, 0 falhas, com o NSO do clang e com o do GCC |
-
-## Pontos em aberto
-
-1. Prepare em um toque. Hoje o **Jogar** abre o Prepare do runtime na primeira vez, e o firmware é pedido nessa
-   tela.
-2. Serviço em primeiro plano para a importação longa (31,8 GB de RomFS). Hoje a tela fica ligada e a importação
-   continua enquanto o app estiver aberto. Se o Android encerrar o app, a próxima abertura descarta a importação
-   incompleta e mantém a anterior.
-3. Rodar o rewriter do runtime sobre o NSO de teste, para ligar o autoteste ao `patch_nso.py`.
-4. Registrar os commits do Cherry Native e do Banana Native.
+```sh
+ANDROID_HOME=/opt/android-sdk scripts/test_native.sh               # TUDO OK
+FC27_OUT=build/test-san scripts/test_native.sh --sanitize          # host com ASan + UBSan: TUDO OK
+FC27_KEYSTORE=… FC27_KEYSTORE_PASS=… scripts/build_apk.sh           # APK + .sha256
+```
