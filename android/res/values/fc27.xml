@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Recursos próprios do FC 27 Amaral (o nome do app vem de -Pfc27Label no build). -->
+<resources>
+    <string name="fc27_repo">https://github.com/rickamaral94/fifa27port_android</string>
+</resources>

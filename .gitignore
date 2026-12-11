@@ -1,0 +1,26 @@
+# Nada do jogo, do console ou da assinatura entra no repositório
+*.keys
+*.nsp
+*.xci
+*.nca
+*.nsz
+*.xcz
+*.tik
+*.nup
+*.nso
+*.nro
+*.nrr
+*.p12
+*.jks
+*.keystore
+keystore.properties
+private/
+# builds
+build/
+out/
+*.apk
+*.idsig
+local.properties
+.gradle/
+.cxx/
+__pycache__/

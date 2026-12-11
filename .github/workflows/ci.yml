@@ -1,0 +1,79 @@
+# CI do FC 27 Amaral. Só código e dados redistribuíveis: nenhum NSP, chave, executável do jogo, shader derivado ou asset.
+# Os testes usam pacotes sintéticos gerados na hora e um executável ARM64 próprio.
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  NDK_VERSION: 28.2.13676358
+jobs:
+  testes:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: dependências
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-user-static gcc-aarch64-linux-gnu zlib1g-dev cmake ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+      - name: testes do host (ASan + UBSan)
+        run: scripts/test_native.sh host
+      - name: testes ARM64 sob qemu (carregador + autoteste)
+        run: NDK=$ANDROID_HOME/ndk/$NDK_VERSION scripts/test_native.sh arm64
+
+  apk:
+    needs: testes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: SDK do Android, zsh, rsync
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q zsh rsync ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "cmake;3.22.1" "platforms;android-36" "build-tools;35.0.0" >/dev/null
+      - name: cache do stage do Peanuts
+        uses: actions/cache@v4
+        with:
+          path: build/stagework
+          key: stage-${{ hashFiles('.gitmodules') }}-${{ github.sha }}
+          restore-keys: stage-${{ hashFiles('.gitmodules') }}-
+      - name: chave de assinatura (opcional, secrets do repositório)
+        env:
+          FC27_KEYSTORE_B64: ${{ secrets.FC27_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$FC27_KEYSTORE_B64" ]; then
+            echo "$FC27_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/fc27.p12"
+            echo "FC27_KEYSTORE=$RUNNER_TEMP/fc27.p12" >> "$GITHUB_ENV"
+          else
+            echo "::notice::sem FC27_KEYSTORE_B64: o APK sai com a chave de debug e não atualiza uma instalação da chave fixa"
+          fi
+      - name: build do APK
+        env:
+          FC27_KEYSTORE_PASS: ${{ secrets.FC27_KEYSTORE_PASS }}
+          FC27_KEY_ALIAS: ${{ secrets.FC27_KEY_ALIAS }}
+        run: scripts/build_apk.sh
+      - name: remover a chave
+        if: always()
+        run: rm -f "$RUNNER_TEMP/fc27.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fc27-amaral-apk
+          path: |
+            build/fc27-amaral-*.apk
+            build/fc27-amaral-*.apk.sha256
+          if-no-files-found: error
