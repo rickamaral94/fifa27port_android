@@ -119,6 +119,7 @@ struct Pkg {
         synth::GameSpec s;
         s.title_id = tid; s.meta_type = meta; s.version = version; s.exefs = exefs; s.romfs = romfs; s.base_romfs = against;
         s.compress = compress;
+        s.ex_covers_tables = true;   // como os updates recentes (o do FC 27 do Odin)
         return synth::game(keys, s, rng);
     }
     void write_all(const std::string &dir, uint32_t upd_version = 655360, uint64_t base_tid = FC27_TITLE_ID, uint64_t upd_tid = FC27_UPDATE_TITLE_ID) {
@@ -184,7 +185,15 @@ TEST(nso_parse_e_carga) {
     free(img);
     nso[nso.size() - 1] ^= 1;                                          // data corrompido: o SHA-256 não bate
     REQUIRE(!fc27_nso_parse(nso.data(), nso.size(), &h));
-    CHECK(fc27_module_load(nso.data(), nso.size(), &h, &img, &n) != 0);
+    CHECK(fc27_module_load(nso.data(), nso.size(), &h, &img, &n) != 0);    // text que não é LZ4 desde o começo (5 literais e um offset além deles): o erro diz onde, mostra o início e os outros segmentos
+    Bytes bad = make_nso(sample_text(), kBuildA);
+    REQUIRE(!fc27_nso_parse(bad.data(), bad.size(), &h));
+    const uint8_t junk[] = { 0x50, 1, 2, 3, 4, 5, 0x40, 0x00 };
+    memcpy(&bad[h.seg[0].file_off], junk, sizeof junk);
+    CHECK(fc27_module_load(bad.data(), bad.size(), &h, &img, &n) != 0);
+    const char *e = fc27_last_error();
+    CHECK(strstr(e, "offset de match antes do início") && strstr(e, "entrada 8 de") && strstr(e, "saída 5 de"));
+    CHECK(strstr(e, "início: 50 01 02 03 04 05 40 00") && strstr(e, "seg 1: descomprime") && strstr(e, "seg 2: descomprime"));
 }
 
 TEST(npdm_e_nro) {

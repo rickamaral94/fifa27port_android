@@ -39,14 +39,15 @@ struct UpdateFixture {
         s.exefs = exefs, s.romfs = romfs, s.rights = rights;
         return synth::game(keys, s, rng);
     }
-    synth::Game update(bool rights = false, size_t chunk = 0x200, bool split = false, const synth::Files *against = nullptr) {
+    synth::Game update(bool rights = false, size_t chunk = 0x200, bool split = false, const synth::Files *against = nullptr,
+                       bool ex_covers_tables = false) {
         synth::GameSpec s;
         s.title_id = BOTW_PATCH_ID;
         s.meta_type = 0x81;
         s.version = 786432;
         s.exefs = new_exefs, s.romfs = new_romfs, s.rights = rights, s.keygen = rights ? 3 : 0;
         s.base_romfs = against ? against : &romfs;
-        s.patch_chunk = chunk, s.patch_split = split;
+        s.patch_chunk = chunk, s.patch_split = split, s.ex_covers_tables = ex_covers_tables;
         return synth::game(keys, s, rng);
     }
     ImportInput input(const synth::Files &base_pkg, const synth::Files &update_pkg, PackageKind kind = PackageKind::NSP) {
@@ -77,6 +78,16 @@ TEST(update_basic) {
     Importer imp(fx.input(b.package, u.package));
     CHECK(imp.has_update());
     CHECK(imp.update_version() == 786432);
+    CHECK(imp.version_txt() == "1.6.0");
+    fx.check(imp);
+    imp.verify_ncas(nullptr, nullptr);
+}
+
+TEST(update_ctr_ex_over_the_tables) {
+    // recent updates: the AesCtrEx tree's end is its own table's offset, past the indirect table (0.2.0 refused it)
+    UpdateFixture fx;
+    auto b = fx.base(), u = fx.update(false, 0x200, false, nullptr, true);
+    Importer imp(fx.input(b.package, u.package));
     CHECK(imp.version_txt() == "1.6.0");
     fx.check(imp);
     imp.verify_ncas(nullptr, nullptr);

@@ -1,6 +1,19 @@
-# Relatório de estado — versão 0.2.1
+# Relatório de estado — versão 0.2.2
 
-## 0.2.1: o que o primeiro teste no Odin mostrou
+## 0.2.2: o segundo diagnóstico do Odin (0.2.1)
+
+- **Com o update:** `RomFS patch (AesCtrEx end): o arquivo está corrompido ou incompleto`. A checagem do importador
+  estava estrita demais: em updates recentes, a árvore AesCtrEx não termina no fim dos dados do update. Ela segue por
+  cima da tabela indireta até a própria tabela, com a última faixa na geração do cabeçalho. Na 0.2.2 vale o limite
+  da seção, e os dados próprios do update continuam limitados ao começo das tabelas. O teste
+  `update_ctr_ex_over_the_tables` reproduz a mensagem exata com a checagem antiga e passa com a nova. Os pacotes
+  sintéticos do `fc27_tests` usam esse layout.
+- **Só com a base:** o LZ4 do `text` do `main` falha no 8º byte (5 literais e um offset de match além deles). Esses
+  bytes passaram pela conferência de hash em toda leitura, então são os do arquivo. O formato no começo do segmento é
+  que não é o bloco LZ4 esperado. A 0.2.2 acrescenta ao erro a tabela de segmentos, os 24 primeiros bytes do segmento
+  e se os outros segmentos descomprimem. Não bloqueia o jogo com update, que usa o `main` do update.
+
+## 0.2.1: o primeiro diagnóstico do Odin (0.2.0)
 
 O diagnóstico da 0.2.0 no Odin (mesma base e mesmo update que rodaram na 0.1.0) mostrou duas falhas na preparação:
 
@@ -37,7 +50,7 @@ Cada resultado está numa de três colunas:
 
 | Critério | Odin | Outro hardware | Publicado |
 |---|---|---|---|
-| APK arm64-v8a, `io.github.rickamaral94.fc27`, chave fixa | — | ✅ 0.2.1 (2001). Certificado `29:1F:A8:7A:…:C3:82:50`, o mesmo da 0.1.0. `libfc27.so` alinhada a 16 KB. Só código e dados redistribuíveis: a `libfc27.so`, o programa de teste e os textos de licença. | — |
+| APK arm64-v8a, `io.github.rickamaral94.fc27`, chave fixa | — | ✅ 0.2.2 (2002). Certificado `29:1F:A8:7A:…:C3:82:50`, o mesmo da 0.1.0. `libfc27.so` alinhada a 16 KB. Só código e dados redistribuíveis: a `libfc27.so`, o programa de teste e os textos de licença. | — |
 | Roda sem os apps de referência instalados | — | ✅ Nenhuma dependência de outro pacote; nenhum código de referência (ver [NOTICE.md](../NOTICE.md)). | — |
 
 ## Importador e instalação
@@ -45,7 +58,7 @@ Cada resultado está numa de três colunas:
 | Critério | Odin | Outro hardware | Publicado |
 |---|---|---|---|
 | Identificação: plataforma, base, update, Title ID, versão, Build IDs, módulos, NRO | — | ✅ `fc27_tests` com NSPs sintéticos: build conhecida (1.8f.2caf), build desconhecida (registrada com o Build ID), só base, outro jogo, update de outro jogo, Switch 2, chaves inexistentes | — |
-| Leitura em blocos, offsets de 64 bits | — | ✅ `nximport_tests` (47 testes, inclusive leituras perto de 4 GiB e além, e NCAs comprimidas) | — |
+| Leitura em blocos, offsets de 64 bits | — | ✅ `nximport_tests` (48 testes, inclusive leituras perto de 4 GiB e além, e NCAs comprimidas) | — |
 | Espaço livre, área temporária, troca transacional | — | ✅ `prepara_cancela_falta_espaco_e_troca_update` | — |
 | Cancelar ou faltar espaço preserva a instalação que funciona | — | ✅ Cancelamento na recompilação e falta de espaço simulada: `current/` intacta, `staging/` apagada | — |
 | Reabrir sem preparar de novo | — | ✅ `fc27_install_ready` | — |

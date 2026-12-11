@@ -42,6 +42,7 @@ struct PatchSpec {
     size_t chunk = 0x200;    // granularity of the indirect ranges
     bool split = false;      // one indirect entry per chunk (no merging): many entries, several entry sets
     size_t piece = 0x1230;   // AesCtrEx range size (rounded to 16)
+    bool ex_covers_tables = false;  // the AesCtrEx tree goes on over the indirect table (to its own table), as recent updates
 };
 
 struct SectionSpec {
@@ -107,6 +108,7 @@ struct GameSpec {
     size_t patch_chunk = 0x200;
     bool patch_split = false;
     bool compress = false;  // the Program NCA's sections through the compression layer
+    bool ex_covers_tables = false;  // (PatchSpec)
 };
 struct Game {
     Files package;  // the NSP's files (or the XCI's secure partition)

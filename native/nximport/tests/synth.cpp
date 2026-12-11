@@ -288,6 +288,8 @@ static Bytes patch_section(const PatchSpec &p, uint32_t log2, const nx::Key128 &
     std::vector<Ex> ex;
     size_t piece = align(p.piece, 16);
     for (size_t o = 0, i = 0; o < data.size() || ex.empty(); o += piece, i++) ex.push_back({o, i % 3 != 2, uint32_t(0x10000 + 7 * i)});
+    // (a last range over the tables, in the header's generation: its counter is the tables' own)
+    if (p.ex_covers_tables && !data.empty()) ex.push_back({data.size(), true, 0x0F});
     // layout: data, the indirect table, the AesCtrEx table
     std::vector<Bytes> ie, ee;
     std::vector<uint64_t> io, eo;
@@ -301,8 +303,9 @@ static Bytes patch_section(const PatchSpec &p, uint32_t log2, const nx::Key128 &
         put64(b, 0, e.off), b[8] = e.enc ? 0 : 1, put32(b, 12, e.gen);
         ee.push_back(b), eo.push_back(e.off);
     }
-    Bytes itab = bucket_tree(ie, io, virt.size(), 0x14), etab = bucket_tree(ee, eo, data.size(), 0x10);
+    Bytes itab = bucket_tree(ie, io, virt.size(), 0x14);
     uint64_t ind_off = align(data.size(), 0x200), ex_off = ind_off + itab.size();
+    Bytes etab = bucket_tree(ee, eo, p.ex_covers_tables && !data.empty() ? ex_off : data.size(), 0x10);
     Bytes sec = data;
     sec.resize(ind_off, 0);
     sec.insert(sec.end(), itab.begin(), itab.end());
@@ -324,7 +327,7 @@ static Bytes patch_section(const PatchSpec &p, uint32_t log2, const nx::Key128 &
     aes.crypt(sec.data() + data.size(), sec.size() - data.size(), ctr);
     for (size_t i = 0; i < ex.size(); i++) {
         uint64_t end = i + 1 < ex.size() ? ex[i + 1].off : data.size();
-        if (!ex[i].enc || end == ex[i].off) continue;
+        if (!ex[i].enc || end <= ex[i].off) continue;
         uint8_t u[8];
         memcpy(u, upper, 4);
         for (int k = 0; k < 4; k++) u[4 + k] = uint8_t(ex[i].gen >> (24 - 8 * k));
@@ -543,6 +546,7 @@ Game game(const Keys &keys, const GameSpec &spec, std::mt19937_64 &rng) {
         patch.new_romfs = romfs(spec.romfs);
         patch.chunk = spec.patch_chunk;
         patch.split = spec.patch_split;
+        patch.ex_covers_tables = spec.ex_covers_tables;
         p.sections = {{false, pfs0(spec.exefs)}, {true, {}, &patch}};
     } else {
         p.sections = {{false, pfs0(spec.exefs)}, {true, romfs(spec.romfs)}};

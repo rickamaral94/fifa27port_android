@@ -8,7 +8,7 @@
 
 void fc27_sha256(const void *p, size_t n, uint8_t out[32]) { mbedtls_sha256((const unsigned char *)p, n, out, 0); }
 
-static _Thread_local char g_err[512];
+static _Thread_local char g_err[1536];
 int fc27_fail(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); vsnprintf(g_err, sizeof g_err, fmt, ap); va_end(ap);
     return -1;
@@ -51,6 +51,25 @@ int fc27_nso_parse(const uint8_t *p, size_t n, Fc27Nso *o) {
     return 0;
 }
 
+// Para o diagnóstico de um segmento que não descomprime: a tabela de segmentos, os primeiros bytes do segmento no
+// arquivo (bytes separados: não são identificadores) e o que os outros segmentos dão
+static void nso_explain(const uint8_t *p, size_t n, const Fc27Nso *h, int bad, uint8_t *img, char *out, size_t cap) {
+    size_t k = 0;
+    k += (size_t)snprintf(out + k, cap - k, "[flags 0x%x; segmentos:", h->flags);
+    for (int i = 0; i < 3 && k < cap; i++)
+        k += (size_t)snprintf(out + k, cap - k, " %d=arq 0x%x+0x%x mem 0x%x+0x%x", i, h->seg[i].file_off, h->seg[i].file_size, h->seg[i].mem_off, h->seg[i].size);
+    if (k < cap) k += (size_t)snprintf(out + k, cap - k, "; início:");
+    const uint8_t *b = p + h->seg[bad].file_off;
+    for (size_t i = 0; i < 24 && h->seg[bad].file_off + i < n && k < cap; i++) k += (size_t)snprintf(out + k, cap - k, " %02x", b[i]);
+    for (int i = 0; i < 3 && k < cap; i++) {
+        if (i == bad || !((h->flags >> i) & 1)) continue;
+        Fc27Lz4Stop at = { 0, 0, "" };
+        long got = fc27_lz4_decompress_at(p + h->seg[i].file_off, h->seg[i].file_size, img + h->seg[i].mem_off, h->seg[i].size, &at);
+        k += (size_t)snprintf(out + k, cap - k, "; seg %d: %s", i, got == (long)h->seg[i].size ? "descomprime" : at.why);
+    }
+    if (k < cap) snprintf(out + k, cap - k, "]");
+}
+
 int fc27_module_load(const uint8_t *p, size_t n, const Fc27Nso *h, uint8_t **image, size_t *image_size) {
     uint64_t end = (uint64_t)h->seg[2].mem_off + h->seg[2].size, total;
     if (!fc27_add_ok(end, h->bss_size, &total) || total > (1ull << 32)) return fc27_fail("NSO: imagem de %llu bytes, grande demais", (unsigned long long)total);
@@ -65,9 +84,11 @@ int fc27_module_load(const uint8_t *p, size_t n, const Fc27Nso *h, uint8_t **ima
             Fc27Lz4Stop at = { 0, 0, "" };
             long got = fc27_lz4_decompress_at(p + s->file_off, s->file_size, dst, s->size, &at);
             if (got != (long)s->size) {
+                char extra[700];
+                nso_explain(p, n, h, i, img, extra, sizeof extra);
                 free(img);
-                return fc27_fail("NSO: o segmento %s não descomprime (LZ4: %s; entrada %zu de %u bytes em 0x%x, saída %zu de %u; arquivo de %zu bytes)",
-                                 names[i], at.why, at.ip, s->file_size, s->file_off, at.op, s->size, n);
+                return fc27_fail("NSO: o segmento %s não descomprime (LZ4: %s; entrada %zu de %u bytes em 0x%x, saída %zu de %u; arquivo de %zu bytes) %s",
+                                 names[i], at.why, at.ip, s->file_size, s->file_off, at.op, s->size, n, extra);
             }
         } else {
             memcpy(dst, p + s->file_off, s->size);

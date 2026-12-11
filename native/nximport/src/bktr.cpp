@@ -170,11 +170,14 @@ ReaderPtr open_patched_romfs(const Nca &patch, const Section &s, const ReaderPtr
     uint64_t virt_size, data_size;
     auto indirect = read_indirect_tree(SubReader(raw, ind_off, ind_size, w), pi + 0x10, &virt_size);
     auto ctr_ex = read_ctr_ex_tree(SubReader(raw, ex_off, ex_size, w), pi + 0x30, &data_size);
-    // the update's data ends where its tables begin, and every range points inside its storage
-    if (data_size > ind_off || data_size > ex_off || data_size % 16) corrupt(w + " (AesCtrEx end)");
+    // the AesCtrEx ranges stay inside the section (in recent updates they go on over the indirect table, up to the
+    // AesCtrEx table: the last range in the header's generation); the update's own data lies before the tables, and
+    // every range points inside its storage
+    if (data_size > s.size || data_size % 16) corrupt(w + " (AesCtrEx end)");
+    const uint64_t own = std::min(data_size, ind_off);
     for (size_t i = 0; i < indirect.size(); i++) {
         uint64_t len = (i + 1 < indirect.size() ? indirect[i + 1].virt : virt_size) - indirect[i].virt;
-        uint64_t limit = indirect[i].storage ? data_size : base_section->size();
+        uint64_t limit = indirect[i].storage ? own : base_section->size();
         if (indirect[i].phys > limit || len > limit - indirect[i].phys)
             fail(w + ": the update points outside the " + (indirect[i].storage ? "update's data" : "base game") +
                      " (an update for another base version?)",
