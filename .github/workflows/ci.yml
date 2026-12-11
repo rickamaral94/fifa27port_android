@@ -77,3 +77,12 @@ jobs:
             build/fc27-amaral-*.apk
             build/fc27-amaral-*.apk.sha256
           if-no-files-found: error
+      - name: logs do build (só em falha)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-do-build
+          path: |
+            build/gradle.log
+            build/stage.log
+          if-no-files-found: ignore

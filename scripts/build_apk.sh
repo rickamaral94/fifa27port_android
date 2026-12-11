@@ -58,7 +58,8 @@ echo "== 4/5 Gradle"
 ( cd "$SRC/android/app" && ./gradlew --no-daemon -q \
     -PnxApp=peanuts -PnxAppId=fc27 -Pfc27AppId=$APP_ID "-Pfc27Label=$LABEL" \
     -PnxGames=0100C49025D3E000 -PnxGenericHost=false -PnxLsfg=false \
-    -PnxPackStage="$STAGE" -PnxVersion="$VERSION" -PnxVersionCode=$VERSION_CODE apk ) 2>&1 | grep -v "^warning:\|deprecat" | tail -40
+    -PnxPackStage="$STAGE" -PnxVersion="$VERSION" -PnxVersionCode=$VERSION_CODE apk ) > "$OUT/gradle.log" 2>&1 \
+  || { grep -v "^warning:\|deprecat" "$OUT/gradle.log" | tail -60; echo "o Gradle falhou (log: $OUT/gradle.log)"; exit 1; }
 RAW=$(ls -t "$SRC"/android/app/out/*.apk | head -1)
 
 echo "== 5/5 assinatura"
