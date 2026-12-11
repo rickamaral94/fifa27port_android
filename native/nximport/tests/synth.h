@@ -48,7 +48,14 @@ struct SectionSpec {
     bool is_romfs;  // RomFS + IVFC, else PFS0 + HierarchicalSha256
     Bytes data;     // the PFS0 or the RomFS image
     const PatchSpec *patch = nullptr;  // an update's RomFS (BKTR) instead
+    bool compress = false;  // stored through the NCA compression layer (FS header 0x178): plain, zeros and LZ4 ranges
 };
+
+// An LZ4 block of in (greedy, hash of 4 bytes, offsets up to 65535; the format's end rules kept)
+Bytes lz4_compress(const Bytes &in);
+// data as the compression layer stores it: ranges of `range` bytes (all-zero ones as zeros, every third plain, the
+// rest LZ4), then the bucket tree; info: the FS header's 0x178..0x1A0
+Bytes compression_layer(const Bytes &data, uint8_t info[0x28], size_t range = 0x1000);
 
 // A section's plain bytes as nca() lays it out, and its FS header hash data
 Bytes section_plain(const SectionSpec &s, uint32_t log2, uint8_t hash_data[0xF8]);
@@ -99,6 +106,7 @@ struct GameSpec {
     const Files *base_romfs = nullptr;
     size_t patch_chunk = 0x200;
     bool patch_split = false;
+    bool compress = false;  // the Program NCA's sections through the compression layer
 };
 struct Game {
     Files package;  // the NSP's files (or the XCI's secure partition)

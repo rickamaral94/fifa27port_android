@@ -334,6 +334,81 @@ static Bytes patch_section(const PatchSpec &p, uint32_t log2, const nx::Key128 &
     return sec;
 }
 
+Bytes lz4_compress(const Bytes &in) {
+    Bytes o;
+    const size_t n = in.size();
+    auto ext = [&](size_t v) {
+        for (; v >= 255; v -= 255) o.push_back(255);
+        o.push_back(uint8_t(v));
+    };
+    auto seq = [&](size_t lit_at, size_t lit, size_t off, size_t len) {  // len 0: the last sequence (literals only)
+        o.push_back(uint8_t((lit < 15 ? lit : 15) << 4 | (len ? (len - 4 < 15 ? len - 4 : 15) : 0)));
+        if (lit >= 15) ext(lit - 15);
+        o.insert(o.end(), in.begin() + lit_at, in.begin() + lit_at + lit);
+        if (!len) return;
+        o.push_back(uint8_t(off)), o.push_back(uint8_t(off >> 8));
+        if (len - 4 >= 15) ext(len - 4 - 15);
+    };
+    std::vector<int64_t> tab(1 << 16, -1);
+    size_t i = 0, anchor = 0;
+    while (n >= 12 && i <= n - 12) {  // (a match starts 12 bytes or more before the end, and leaves the last 5 as literals)
+        uint32_t v;
+        memcpy(&v, &in[i], 4);
+        size_t h = (v * 2654435761u) >> 16;
+        int64_t c = tab[h];
+        tab[h] = int64_t(i);
+        if (c >= 0 && i - size_t(c) <= 65535 && !memcmp(&in[size_t(c)], &in[i], 4)) {
+            size_t m = 4;
+            while (i + m + 5 < n && in[size_t(c) + m] == in[i + m]) m++;
+            seq(anchor, i - anchor, i - size_t(c), m);
+            i += m, anchor = i;
+        } else {
+            i++;
+        }
+    }
+    seq(anchor, n - anchor, 0, 0);
+    return o;
+}
+
+Bytes compression_layer(const Bytes &data, uint8_t info[0x28], size_t range) {
+    Bytes stored;
+    std::vector<Bytes> entries;
+    std::vector<uint64_t> offsets;
+    for (size_t off = 0, k = 0; off < data.size(); off += range, k++) {
+        size_t n = std::min(range, data.size() - off);
+        Bytes piece(data.begin() + off, data.begin() + off + n);
+        Bytes e(0x18, 0);
+        put64(e, 0, off);
+        put64(e, 8, stored.size());
+        bool zeros = std::all_of(piece.begin(), piece.end(), [](uint8_t b) { return b == 0; });
+        if (zeros) {
+            e[0x10] = 1;
+        } else if (k % 3 == 2) {
+            e[0x10] = 0;
+            put32(e, 0x14, uint32_t(n));
+            stored.insert(stored.end(), piece.begin(), piece.end());
+        } else {
+            Bytes z = lz4_compress(piece);
+            e[0x10] = 3;
+            put32(e, 0x14, uint32_t(z.size()));
+            stored.insert(stored.end(), z.begin(), z.end());
+        }
+        entries.push_back(e);
+        offsets.push_back(off);
+    }
+    stored.resize(align(stored.size(), 16), 0);
+    Bytes table = bucket_tree(entries, offsets, data.size(), 0x18);
+    Bytes in(0x28, 0);
+    put64(in, 0, stored.size());
+    put64(in, 8, table.size());
+    memcpy(&in[0x10], "BKTR", 4);
+    put32(in, 0x14, 1);
+    put32(in, 0x18, uint32_t(entries.size()));
+    memcpy(info, in.data(), 0x28);
+    stored.insert(stored.end(), table.begin(), table.end());
+    return stored;
+}
+
 Nca nca(const Keys &keys, const NcaSpec &spec, std::mt19937_64 &rng) {
     Nca out;
     Bytes h(0xC00, 0);
@@ -363,8 +438,12 @@ Nca nca(const Keys &keys, const NcaSpec &spec, std::mt19937_64 &rng) {
     uint64_t at = 0xC00;
     for (size_t i = 0; i < spec.sections.size(); i++) {
         Bytes fs(0x200, 0);
+        uint8_t cinfo[0x28] = {};
         if (spec.sections[i].patch) {
-            Bytes enc = patch_section(*spec.sections[i].patch, spec.ivfc_block_log2, section_key, at, fs, rng);
+            PatchSpec ps = *spec.sections[i].patch;
+            if (spec.sections[i].compress) ps.new_romfs = compression_layer(ps.new_romfs, cinfo);
+            Bytes enc = patch_section(ps, spec.ivfc_block_log2, section_key, at, fs, rng);
+            memcpy(&fs[0x178], cinfo, 0x28);
             put32(h, 0x240 + 0x10 * i, uint32_t(at / 0x200));
             put32(h, 0x244 + 0x10 * i, uint32_t((at + enc.size()) / 0x200));
             nx::sha256(fs.data(), 0x200, &h[0x280 + 0x20 * i]);
@@ -374,7 +453,10 @@ Nca nca(const Keys &keys, const NcaSpec &spec, std::mt19937_64 &rng) {
             continue;
         }
         uint8_t hd[0xF8];
-        Bytes plain = section_plain(spec.sections[i], spec.ivfc_block_log2, hd);
+        SectionSpec ss = spec.sections[i];
+        if (ss.compress) ss.data = compression_layer(ss.data, cinfo);
+        Bytes plain = section_plain(ss, spec.ivfc_block_log2, hd);
+        memcpy(&fs[0x178], cinfo, 0x28);
         put16(fs, 0, 2);
         fs[2] = spec.sections[i].is_romfs ? nx::FS_ROMFS : nx::FS_PFS0;
         fs[3] = spec.sections[i].is_romfs ? nx::HASH_IVFC : nx::HASH_SHA256;
@@ -454,7 +536,10 @@ Game game(const Keys &keys, const GameSpec &spec, std::mt19937_64 &rng) {
     PatchSpec patch;
     if (spec.base_romfs) {  // an update: its RomFS as a patch over the base's section
         uint8_t hd[0xF8];
-        patch.base_plain = section_plain({true, romfs(*spec.base_romfs)}, p.ivfc_block_log2, hd);
+        uint8_t ci[0x28];
+        Bytes base_img = romfs(*spec.base_romfs);
+        if (spec.compress) base_img = compression_layer(base_img, ci);  // (the base as a compressed game stores it)
+        patch.base_plain = section_plain({true, base_img}, p.ivfc_block_log2, hd);
         patch.new_romfs = romfs(spec.romfs);
         patch.chunk = spec.patch_chunk;
         patch.split = spec.patch_split;
@@ -462,6 +547,7 @@ Game game(const Keys &keys, const GameSpec &spec, std::mt19937_64 &rng) {
     } else {
         p.sections = {{false, pfs0(spec.exefs)}, {true, romfs(spec.romfs)}};
     }
+    for (auto &s : p.sections) s.compress = spec.compress;
     Nca program = nca(keys, p, rng);
     g.program_nca = program.bytes;
     g.title_key = program.title_key;

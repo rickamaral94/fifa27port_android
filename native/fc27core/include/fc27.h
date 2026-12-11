@@ -40,6 +40,8 @@ int fc27_nro_parse_module(const uint8_t *p, size_t n, Fc27Nso *out);
 // Imagem contígua (text, ro, data; bss zerado) com os segmentos descomprimidos e conferidos. *image é malloc.
 int fc27_module_load(const uint8_t *p, size_t n, const Fc27Nso *h, uint8_t **image, size_t *image_size);
 long fc27_lz4_decompress(const uint8_t *src, size_t slen, uint8_t *dst, size_t dlen);
+typedef struct Fc27Lz4Stop { size_t ip, op; const char *why; } Fc27Lz4Stop;
+long fc27_lz4_decompress_at(const uint8_t *src, size_t slen, uint8_t *dst, size_t dlen, Fc27Lz4Stop *at);
 void fc27_sha256(const void *p, size_t n, uint8_t out[32]);
 
 typedef struct Fc27Npdm { char name[17]; uint64_t program_id; uint8_t flags; uint8_t main_prio, main_core; uint32_t main_thread_stack; } Fc27Npdm;

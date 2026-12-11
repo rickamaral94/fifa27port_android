@@ -62,8 +62,13 @@ int fc27_module_load(const uint8_t *p, size_t n, const Fc27Nso *h, uint8_t **ima
         const Fc27Segment *s = &h->seg[i];
         uint8_t *dst = img + s->mem_off;
         if ((h->flags >> i) & 1) {
-            long got = fc27_lz4_decompress(p + s->file_off, s->file_size, dst, s->size);
-            if (got != (long)s->size) { free(img); return fc27_fail("NSO: o segmento %s não descomprime (LZ4: %ld de %u bytes)", names[i], got, s->size); }
+            Fc27Lz4Stop at = { 0, 0, "" };
+            long got = fc27_lz4_decompress_at(p + s->file_off, s->file_size, dst, s->size, &at);
+            if (got != (long)s->size) {
+                free(img);
+                return fc27_fail("NSO: o segmento %s não descomprime (LZ4: %s; entrada %zu de %u bytes em 0x%x, saída %zu de %u; arquivo de %zu bytes)",
+                                 names[i], at.why, at.ip, s->file_size, s->file_off, at.op, s->size, n);
+            }
         } else {
             memcpy(dst, p + s->file_off, s->size);
         }

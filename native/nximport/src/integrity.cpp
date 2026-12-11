@@ -2,6 +2,7 @@
 
 #include "crypto.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -102,7 +103,29 @@ ReaderPtr open_sha256_region(const ReaderPtr &section, const uint8_t hd[0xF8], b
         data->read(buf.data(), n, off);
         if (!block_ok(buf.data(), n, 0, &table[b * 32])) recheck(*data, off, n, 0, &table[b * 32], what, buf.data());
     }
-    return data;
+    // (and every later read checked again: a file provider that returned the right bytes once may not the next time)
+    return std::make_shared<Sha256Reader>(data, std::move(table), block, what);
+}
+
+void Sha256Reader::read_impl(void *dst, uint64_t n, uint64_t off) const {
+    auto *out = static_cast<uint8_t *>(dst);
+    const uint64_t size = data_->size();
+    std::vector<uint8_t> buf;
+    while (n) {
+        // the blocks the read touches, up to CHUNK at a time, read whole and checked
+        uint64_t first = off / block_, a = first * block_;
+        uint64_t end = std::min(size, std::max(a + block_, (off + std::min<uint64_t>(n, CHUNK) + block_ - 1) / block_ * block_));
+        buf.resize(size_t(end - a));
+        data_->read(buf.data(), end - a, a);
+        for (uint64_t b = a; b < end; b += block_) {
+            uint64_t k = std::min<uint64_t>(block_, end - b);
+            const uint8_t *expect = &table_[(b / block_) * 32];
+            if (!block_ok(buf.data() + (b - a), size_t(k), 0, expect)) recheck(*data_, b, k, 0, expect, what(), buf.data() + (b - a));
+        }
+        uint64_t k = std::min(n, end - off);
+        memcpy(out, buf.data() + (off - a), size_t(k));
+        out += k, off += k, n -= k;
+    }
 }
 
 // IVFC header (FS header + 0x08): "IVFC", version, master hash size, level count (7: master + 6), then 6 level infos

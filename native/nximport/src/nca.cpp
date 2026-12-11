@@ -1,5 +1,6 @@
 #include "nca.h"
 
+#include "bktr.h"
 #include "integrity.h"
 
 #include <cstring>
@@ -78,10 +79,7 @@ Nca::Nca(ReaderPtr file, const KeySet &keys, const std::vector<Ticket> &tickets)
         sha256(s.header.data(), 0x200, hash);
         if (memcmp(hash, h.data() + 0x280 + 0x20 * i, 32) != 0) corrupt(w + " (FS header hash)");
         s.fs_type = s.header[2], s.hash_type = s.header[3], s.enc_type = s.header[4];
-        // (sparse and compressed sections: a bucket tree header "BKTR" with entries in their info blocks)
-        auto bucket_used = [&](size_t at) { return !memcmp(s.header.data() + at, "BKTR", 4) && le32(s.header.data() + at + 8) != 0; };
-        if (bucket_used(0x148 + 0x10) || bucket_used(0x178 + 0x10))
-            fail(w + ": sparse or compressed NCA sections are not supported", w + ": seções de NCA esparsas ou comprimidas não são suportadas");
+        // (compressed sections: bktr.h, open_compressed; sparse ones are refused when read: raw_section)
         if (s.enc_type != ENC_NONE && s.enc_type != ENC_CTR && s.enc_type != ENC_CTR_EX)
             fail(w + ": section encryption type " + std::to_string(s.enc_type) + " is not supported",
                  w + ": o tipo de criptografia de seção " + std::to_string(s.enc_type) + " não é suportado");
@@ -108,6 +106,9 @@ const Section *Nca::section(int index) const {
 
 ReaderPtr Nca::raw_section(const Section &s) const {
     std::string w = what() + " section " + std::to_string(s.index);
+    if (has_sparse(s))
+        fail(w + ": a sparse section (a base game stored for patching only) is not supported",
+             w + ": seção esparsa (jogo base guardado só para receber o patch) não é suportada");
     auto enc = std::make_shared<SubReader>(file_, s.offset, s.size, w);
     if (s.enc_type == ENC_NONE) return enc;
     uint8_t upper[8];
@@ -119,12 +120,12 @@ ReaderPtr Nca::raw_section(const Section &s) const {
 
 std::vector<Entry> Nca::open_pfs0(const Section &s) const {
     if (s.fs_type != FS_PFS0 || s.hash_type != HASH_SHA256) corrupt(what() + " (not a PFS0 section)");
-    return parse_pfs0(open_sha256_region(raw_section(s), s.hash_data()));
+    return parse_pfs0(open_compressed(open_sha256_region(raw_section(s), s.hash_data()), s));
 }
 
 ReaderPtr Nca::open_romfs(const Section &s) const {
     if (s.fs_type != FS_ROMFS || s.hash_type != HASH_IVFC || s.enc_type == ENC_CTR_EX) corrupt(what() + " (not a RomFS section)");
-    return std::make_shared<IvfcReader>(raw_section(s), s.hash_data(), what() + " RomFS");
+    return open_compressed(std::make_shared<IvfcReader>(raw_section(s), s.hash_data(), what() + " RomFS"), s);
 }
 
 bool Nca::key_works(const Key128 &key) const {

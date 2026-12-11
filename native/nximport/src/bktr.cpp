@@ -73,6 +73,14 @@ std::vector<CtrExEntry> read_ctr_ex_tree(const Reader &table, const uint8_t bh[0
     return out;
 }
 
+std::vector<CompressionEntry> read_compression_tree(const Reader &table, const uint8_t bh[0x10], uint64_t *end) {
+    std::vector<CompressionEntry> out;
+    for (auto &e : read_tree(table, bh, 0x18, end, "compression"))
+        out.push_back(CompressionEntry{le64(&e[0]), le64(&e[8]), e[0x10], le32(&e[0x14])});
+    check_offsets(out, &CompressionEntry::virt, *end, table.what() + " (compression table)");
+    return out;
+}
+
 namespace {
 
 // The update section's own data: each AesCtrEx range decrypted with its generation in the counter
@@ -178,7 +186,7 @@ ReaderPtr open_patched_romfs(const Nca &patch, const Section &s, const ReaderPtr
     auto enc = std::make_shared<SubReader>(patch.file(), s.offset, s.size, w);
     auto data = std::make_shared<CtrExReader>(enc, patch.section_key(), upper, s.offset, std::move(ctr_ex), data_size, w);
     auto virt = std::make_shared<IndirectReader>(base_section, data, std::move(indirect), virt_size, w);
-    return std::make_shared<IvfcReader>(virt, s.hash_data(), patch.what() + " RomFS (patched)");
+    return open_compressed(std::make_shared<IvfcReader>(virt, s.hash_data(), patch.what() + " RomFS (patched)"), s);
 }
 
 }  // namespace nx

@@ -316,13 +316,17 @@ public class Fc27Activity extends Activity {
             try (Opened o = new Opened()) {
                 String base = o.open(this, baseUri), upd = o.open(this, updUri);
                 String tsv = Core.identify(keys, tkeys, base, upd);
-                if (tsv.startsWith("erro\t")) { done("Não foi possível identificar: " + tsv.substring(5) + " A instalação atual foi preservada.", false); return; }
+                if (tsv.startsWith("erro\t")) {
+                    Diag.log(this, "[identificar] falhou: " + tsv.substring(5));
+                    done("Não foi possível identificar: " + tsv.substring(5) + " A instalação atual foi preservada.", false);
+                    return;
+                }
                 Tsv t = new Tsv(tsv);
                 int v = t.i("verdict");
                 Diag.log(this, "[marco] identificação: " + Tsv.verdictText(v) + "; versão " + t.s("display") + "; main " + t.s("main_build") + "; sdk " + t.s("sdk_build")
                         + "; módulos " + t.s("modules") + "; NRO " + (t.i("nro_found") == 1 ? t.s("nro_build") : "ausente"));
                 ui.post(() -> ident.setText(describe(t)));
-                if (v >= Tsv.MISMATCH) { done("Preparação recusada: " + Tsv.verdictText(v) + ". A instalação atual foi preservada.", false); return; }
+                if (v >= Tsv.MISMATCH) { Diag.log(this, "[identificar] recusada: " + Tsv.verdictText(v)); done("Preparação recusada: " + Tsv.verdictText(v) + ". A instalação atual foi preservada.", false); return; }
                 if (v == Tsv.UNKNOWN_BUILD || v == Tsv.BASE_ONLY) {
                     if (!confirm(v == Tsv.UNKNOWN_BUILD
                             ? "A build do main (" + t.s("main_build") + ") não está na lista de builds conhecidas. Ela foi identificada e registrada no log. Continuar?"
@@ -359,7 +363,11 @@ public class Fc27Activity extends Activity {
                         (System.nanoTime() - t0) / 1e9, inv > 0 ? "; " + inv + " cache(s) da build anterior invalidado(s), saves preservados" : ""));
                 done("Instalação pronta" + (inv > 0 ? " (caches da build anterior apagados; saves preservados)" : "") + ". Toque em Jogar.", true);
             } catch (IOException e) {
+                Diag.log(this, "[arquivos] não abriu: " + e.getMessage());
                 done("Não foi possível abrir um dos arquivos: " + e.getMessage() + ". Se ele está na nuvem, copie-o para o aparelho.", false);
+            } catch (RuntimeException e) {
+                Diag.log(this, "[preparar] erro inesperado: " + e);
+                done("Erro inesperado na preparação: " + e + ". A instalação atual foi preservada.", false);
             }
         });
     }

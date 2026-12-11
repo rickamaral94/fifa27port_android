@@ -38,15 +38,6 @@ void put32(Bytes &b, size_t o, uint32_t v) { memcpy(&b[o], &v, 4); }
 void put64(Bytes &b, size_t o, uint64_t v) { memcpy(&b[o], &v, 8); }
 uint32_t get32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
-Bytes lz4_literals(const Bytes &d) {
-    Bytes o;
-    size_t n = d.size();
-    o.push_back((uint8_t)((n >= 15 ? 15 : n) << 4));
-    if (n >= 15) { size_t r = n - 15; while (r >= 255) { o.push_back(255); r -= 255; } o.push_back((uint8_t)r); }
-    o.insert(o.end(), d.begin(), d.end());
-    return o;
-}
-
 // Um NSO com segmentos text/ro/data em páginas próprias (LZ4 + SHA-256), como elf2nso.py faz
 Bytes make_nso(const std::vector<uint32_t> &text_words, const uint8_t build[16], uint32_t bss = 0x1000) {
     Bytes seg[3];
@@ -61,7 +52,7 @@ Bytes make_nso(const std::vector<uint32_t> &text_words, const uint8_t build[16],
     uint32_t off = 0x100 + 4;
     Bytes body;
     for (int i = 0; i < 3; i++) {
-        Bytes c = lz4_literals(seg[i]);
+        Bytes c = synth::lz4_compress(seg[i]);
         put32(h, 0x10 + 0x10 * i, off); put32(h, 0x14 + 0x10 * i, mem[i]); put32(h, 0x18 + 0x10 * i, (uint32_t)seg[i].size());
         put32(h, 0x60 + 4 * i, (uint32_t)c.size());
         fc27_sha256(seg[i].data(), seg[i].size(), &h[0xA0 + 0x20 * i]);
@@ -115,6 +106,7 @@ struct Pkg {
     std::mt19937_64 rng{27};
     synth::Keys keys{rng};
     synth::Files base_exefs, base_romfs, upd_exefs, upd_romfs;
+    bool compress = true;   // as the real game: ExeFS and RomFS through the NCA compression layer
     explicit Pkg(const Bytes &upd_main, const Bytes &base_main) {
         base_exefs = { { "main", base_main }, { "main.npdm", make_npdm("FC27", FC27_TITLE_ID, 0x100000, 44, 0) } };
         base_romfs = { { "Data/version.txt", { '1', '.', '0' } }, { "Data/Engine.Render.Core2.PlatformNvn.nro", make_nro(kBuildN) },
@@ -126,6 +118,7 @@ struct Pkg {
     synth::Game game(uint64_t tid, uint8_t meta, uint32_t version, const synth::Files &exefs, const synth::Files &romfs, const synth::Files *against) {
         synth::GameSpec s;
         s.title_id = tid; s.meta_type = meta; s.version = version; s.exefs = exefs; s.romfs = romfs; s.base_romfs = against;
+        s.compress = compress;
         return synth::game(keys, s, rng);
     }
     void write_all(const std::string &dir, uint32_t upd_version = 655360, uint64_t base_tid = FC27_TITLE_ID, uint64_t upd_tid = FC27_UPDATE_TITLE_ID) {
@@ -154,6 +147,29 @@ TEST(lz4_literais_e_match) {
     CHECK(fc27_lz4_decompress(blk, sizeof blk, out, 8) < 0);          // destino pequeno: erro, não estouro
     const uint8_t bad[] = { 0x15, 'a', 0x09, 0x00 };                  // offset antes do início
     CHECK(fc27_lz4_decompress(bad, sizeof bad, out, sizeof out) < 0);
+    Fc27Lz4Stop at = { 0, 0, "" };
+    CHECK(fc27_lz4_decompress_at(bad, sizeof bad, out, sizeof out, &at) < 0);
+    CHECK(at.op == 1 && strstr(at.why, "antes do início"));
+}
+
+TEST(lz4_blocos_grandes) {
+    // um bloco de vários MB como o text de um main (repetições a todas as distâncias até 65535, zeros, ruído)
+    std::mt19937_64 rng(9);
+    Bytes d;
+    Bytes words = synth::random_bytes(rng, 70000);
+    while (d.size() < (6u << 20)) {
+        uint64_t r = rng() % 10;
+        if (r < 6) { size_t at = rng() % 69000, len = 4 + rng() % 600; d.insert(d.end(), words.begin() + at, words.begin() + at + len); }
+        else if (r < 8) d.insert(d.end(), (size_t)(rng() % 3000), 0);
+        else { Bytes x = synth::random_bytes(rng, 1 + rng() % 40); d.insert(d.end(), x.begin(), x.end()); }
+    }
+    Bytes z = synth::lz4_compress(d);
+    CHECK(z.size() < d.size() / 2);
+    Bytes out(d.size());
+    CHECK(fc27_lz4_decompress(z.data(), z.size(), out.data(), out.size()) == (long)d.size());
+    CHECK(out == d);
+    Fc27Lz4Stop at = { 0, 0, "" };
+    CHECK(fc27_lz4_decompress_at(z.data(), z.size() / 2, out.data(), out.size(), &at) < 0 || at.op < d.size());
 }
 
 TEST(nso_parse_e_carga) {
@@ -267,8 +283,10 @@ TEST(recomp_recusa_lixo) {
 
 // ---- identificação -----------------------------------------------------------------------------------------------------------
 TEST(identifica_build_conhecida) {
+  for (bool compress : { true, false }) {   // NCAs com e sem a camada de compressão
     std::string d = temp_dir();
     Pkg p(make_nso(sample_text(), kBuildA), make_nso(sample_text(), kBuildX));
+    p.compress = compress;
     p.write_all(d);
     Fc27Inputs in = inputs(d);
     Fc27Ident id;
@@ -285,6 +303,7 @@ TEST(identifica_build_conhecida) {
     REQUIRE(!fc27_ident_read_tsv((d + "/ident.tsv").c_str(), &back));
     CHECK(back.verdict == id.verdict && !strcmp(back.main_build, id.main_build) && back.module_count == 1 && !strcmp(back.modules[0], "main"));
     rm_tree(d);
+  }
 }
 
 TEST(identifica_build_desconhecida_e_so_base) {

@@ -9,6 +9,7 @@
 #include "io.h"
 
 #include <mutex>
+#include <vector>
 
 namespace nx {
 
@@ -16,6 +17,22 @@ namespace nx {
 // small: ~60 MB at most) before it's returned. quick: only the master hash against the hash table (to tell whether a
 // title key is right, without reading the data).
 ReaderPtr open_sha256_region(const ReaderPtr &section, const uint8_t hash_data[0xF8], bool quick = false);
+
+// The data of a HierarchicalSha256 region, every read checked against the hash table (open_sha256_region)
+class Sha256Reader : public Reader {
+public:
+    Sha256Reader(ReaderPtr data, std::vector<uint8_t> table, uint32_t block, std::string what)
+        : Reader(std::move(what)), data_(std::move(data)), table_(std::move(table)), block_(block) {}
+    uint64_t size() const override { return data_->size(); }
+
+protected:
+    void read_impl(void *dst, uint64_t n, uint64_t off) const override;
+
+private:
+    ReaderPtr data_;
+    std::vector<uint8_t> table_;
+    uint64_t block_;
+};
 
 // IVFC: level 6 as a reader whose every read is checked block by block against level 5 (levels 1-5 checked when it's
 // opened and kept in memory: 32 bytes per 16 KiB block of data, ~32 MiB for 16 GiB).

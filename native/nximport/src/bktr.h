@@ -32,6 +32,24 @@ struct CtrExEntry {
 std::vector<IndirectEntry> read_indirect_tree(const Reader &table, const uint8_t bucket_header[0x10], uint64_t *end);
 std::vector<CtrExEntry> read_ctr_ex_tree(const Reader &table, const uint8_t bucket_header[0x10], uint64_t *end);
 
+// NCA compression (FS header 0x178: table offset and size within the section's data, then the tree's bucket header):
+// above the hash layer, a section's data (the PFS0, or the RomFS image) is stored as ranges, each plain, zeros or one
+// LZ4 block; the tree maps the uncompressed (virtual) offsets to them. Entry 0x18: virtual offset, physical offset
+// (both within the data), u8 type (0 plain, 1 zeros, 3 LZ4), s8 level, 2 reserved, u32 physical size.
+struct CompressionEntry {
+    uint64_t virt, phys;
+    uint8_t type;
+    uint32_t psize;
+};
+std::vector<CompressionEntry> read_compression_tree(const Reader &table, const uint8_t bucket_header[0x10], uint64_t *end);
+
+// The section's data through its compression layer when the FS header has one (else data itself). data: the section's
+// data as the hash layer gives it (checked).
+ReaderPtr open_compressed(ReaderPtr data, const Section &s);
+// Whether the FS header has a compression layer / a sparse layer (a base game stored for patching only)
+bool has_compression(const Section &s);
+bool has_sparse(const Section &s);
+
 // The update's RomFS image (IVFC level 6 of the rebuilt section), every read checked. base_section: the base game's
 // RomFS section, decrypted (Nca::raw_section); patch: the update's Program NCA and its RomFS section (AesCtrEx).
 ReaderPtr open_patched_romfs(const Nca &patch, const Section &s, const ReaderPtr &base_section);

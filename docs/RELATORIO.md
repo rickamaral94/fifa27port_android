@@ -1,4 +1,24 @@
-# Relatório de estado — versão 0.2.0
+# Relatório de estado — versão 0.2.1
+
+## 0.2.1: o que o primeiro teste no Odin mostrou
+
+O diagnóstico da 0.2.0 no Odin (mesma base e mesmo update que rodaram na 0.1.0) mostrou duas falhas na preparação:
+
+1. **Com o update:** a identificação parava logo depois de "preparar: início", e o motivo aparecia só na tela,
+   fora do log. A causa provável: o update guarda o ExeFS e a RomFS através da **camada de compressão da NCA**
+   (FS header 0x178: tabela de faixas planas, zeradas ou em blocos LZ4, acima da camada de hash). O importador da
+   0.2.0 recusava essas seções. Na 0.2.1 a camada foi implementada em `nximport/src/compression.cpp` (`open_compressed`),
+   em PFS0, RomFS e RomFS de update (BKTR). Testes novos: `compressed_base_game`, `compressed_update` e
+   `lz4_block_roundtrip`. Com a camada desligada, esses testes falham. Os pacotes sintéticos do `fc27_tests` agora usam NCAs
+   comprimidas, como o jogo.
+2. **Só com a base:** `NSO: o segmento text não descomprime (LZ4: -1 de 194478320 bytes)`. O descompressor foi
+   conferido contra blocos LZ4 de referência (lz4 1.9, modos rápido e HC; x86_64 e ARM64), sem diferença. Na 0.2.1:
+   - os bytes do ExeFS são conferidos contra a tabela SHA-256 **em toda leitura**, e não só na abertura
+     (`Sha256Reader`). Uma leitura instável do armazenamento é repetida ou vira um erro de integridade com o offset;
+   - o erro do LZ4 agora diz onde parou (entrada/saída) e por quê;
+   - erros de identificação, de abertura de arquivo e exceções inesperadas vão para o `fc27.log`.
+
+   **Pendente no Odin:** repetir a preparação com base + update e mandar o diagnóstico novo.
 
 A 0.2.0 troca o desenho: em vez de empacotar o runtime do Peanuts Native (0.1.0), o app tem o próprio caminho de
 port por recompilação e o próprio runtime ([ARQUITETURA.md](ARQUITETURA.md)).
@@ -17,7 +37,7 @@ Cada resultado está numa de três colunas:
 
 | Critério | Odin | Outro hardware | Publicado |
 |---|---|---|---|
-| APK arm64-v8a, `io.github.rickamaral94.fc27`, chave fixa | — | ✅ 0.2.0 (2000). Certificado `29:1F:A8:7A:…:C3:82:50`, o mesmo da 0.1.0. `libfc27.so` alinhada a 16 KB. Só código e dados redistribuíveis: a `libfc27.so`, o programa de teste e os textos de licença. | — |
+| APK arm64-v8a, `io.github.rickamaral94.fc27`, chave fixa | — | ✅ 0.2.1 (2001). Certificado `29:1F:A8:7A:…:C3:82:50`, o mesmo da 0.1.0. `libfc27.so` alinhada a 16 KB. Só código e dados redistribuíveis: a `libfc27.so`, o programa de teste e os textos de licença. | — |
 | Roda sem os apps de referência instalados | — | ✅ Nenhuma dependência de outro pacote; nenhum código de referência (ver [NOTICE.md](../NOTICE.md)). | — |
 
 ## Importador e instalação
@@ -25,7 +45,7 @@ Cada resultado está numa de três colunas:
 | Critério | Odin | Outro hardware | Publicado |
 |---|---|---|---|
 | Identificação: plataforma, base, update, Title ID, versão, Build IDs, módulos, NRO | — | ✅ `fc27_tests` com NSPs sintéticos: build conhecida (1.8f.2caf), build desconhecida (registrada com o Build ID), só base, outro jogo, update de outro jogo, Switch 2, chaves inexistentes | — |
-| Leitura em blocos, offsets de 64 bits | — | ✅ `nximport_tests` (44 testes, inclusive leituras perto de 4 GiB e além) | — |
+| Leitura em blocos, offsets de 64 bits | — | ✅ `nximport_tests` (47 testes, inclusive leituras perto de 4 GiB e além, e NCAs comprimidas) | — |
 | Espaço livre, área temporária, troca transacional | — | ✅ `prepara_cancela_falta_espaco_e_troca_update` | — |
 | Cancelar ou faltar espaço preserva a instalação que funciona | — | ✅ Cancelamento na recompilação e falta de espaço simulada: `current/` intacta, `staging/` apagada | — |
 | Reabrir sem preparar de novo | — | ✅ `fc27_install_ready` | — |

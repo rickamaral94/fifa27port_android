@@ -25,7 +25,7 @@ endif()
 
 add_library(nximport STATIC
   src/io.cpp src/crypto.cpp src/keys.cpp src/container.cpp src/integrity.cpp src/nca.cpp src/romfs.cpp
-  src/cnmt.cpp src/bktr.cpp src/nximport.cpp)
+  src/cnmt.cpp src/bktr.cpp src/compression.cpp src/nximport.cpp)
 target_include_directories(nximport PUBLIC src)
 find_package(Threads REQUIRED)
 target_link_libraries(nximport PUBLIC nximport_mbedtls Threads::Threads)
@@ -36,7 +36,8 @@ if(NXIMPORT_TOOLS)
   set_target_properties(nximport_cli PROPERTIES OUTPUT_NAME nximport)
   target_link_libraries(nximport_cli nximport)
   add_executable(nximport_tests tests/test_main.cpp tests/synth.cpp tests/test_crypto.cpp tests/test_keys.cpp
-                 tests/test_containers.cpp tests/test_import.cpp tests/test_corrupt.cpp tests/test_update.cpp tests/test_big.cpp)
+                 tests/test_containers.cpp tests/test_import.cpp tests/test_corrupt.cpp tests/test_update.cpp tests/test_big.cpp
+                 tests/test_compression.cpp)
   target_link_libraries(nximport_tests nximport)
 endif()
 endif()
