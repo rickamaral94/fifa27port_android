@@ -13,6 +13,10 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${FC27_OUT:-$ROOT/build}
+if [[ "${FC27_REQUIRE_FIXED_SIGNER:-0}" == 1 && -z "${FC27_KEYSTORE:-}" ]]; then
+  echo "Build de distribuição recusado: configure a chave fixa original no ambiente de build." >&2
+  exit 1
+fi
 VERSION=$(tr -d ' \n' < "$ROOT/VERSION")
 : "${ANDROID_HOME:?defina ANDROID_HOME (o SDK do Android)}"
 NDK=${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}
@@ -42,11 +46,17 @@ RAW="$ROOT/android/app/build/outputs/apk/release/app-release.apk"
 
 echo "== 3/3 conferência"
 BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-if [ -n "${FC27_KEYSTORE:-}" ]; then APK="$OUT/fc27-amaral-$VERSION.apk"
-else APK="$OUT/fc27-amaral-$VERSION-NAO-ASSINADO-PELA-CHAVE-FIXA.apk"; echo "AVISO: sem FC27_KEYSTORE; o APK ficou com a chave de debug."; fi
+if [ -n "${FC27_KEYSTORE:-}" ]; then
+  APK="$OUT/fc27-amaral-$VERSION.apk"
+  "$ROOT/scripts/verify_apk_signer.sh" "$BT/apksigner" "$RAW"
+else
+  APK="$OUT/fc27-amaral-$VERSION-NAO-ASSINADO-PELA-CHAVE-FIXA.apk"
+  "$BT/apksigner" verify --print-certs "$RAW"
+  echo "AVISO: assinatura de debug. Este APK serve só para testes."
+fi
+"$BT/zipalign" -c -P 16 4 "$RAW"
+echo "  alinhamento de 16 KB: ok"
 cp "$RAW" "$APK"
-"$BT/apksigner" verify --print-certs "$APK" | grep -E "SHA-256|DN" | head -3
-"$BT/zipalign" -c -P 16 4 "$APK" && echo "  alinhamento de 16 KB: ok"
 (cd "$(dirname "$APK")" && sha256sum "$(basename "$APK")" > "$(basename "$APK").sha256")
 unzip -l "$APK" | grep -E "lib/arm64-v8a/|assets/" | awk '{print "  " $1 "\t" $4}'
 echo "APK: $APK"

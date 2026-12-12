@@ -40,7 +40,12 @@ O workflow grava a chave em `$RUNNER_TEMP` e a apaga no fim. O artefato publicad
 
 ## Conferir um APK
 
+Para distribuição, execute o build com `FC27_REQUIRE_FIXED_SIGNER=1`. Sem a chave original, o build falha
+antes de rodar o Gradle. Se a chave informada gerar outro certificado, nenhuma saída nova com nome de distribuição
+é copiada. No GitHub Actions, marque `require_fixed_signer` ao iniciar o workflow manualmente para
+exigir a mesma conferência. Um APK de debug continua permitido em builds de desenvolvimento.
+
 ```sh
-apksigner verify --print-certs fc27-amaral-<versão>.apk | grep SHA-256
+scripts/verify_apk_signer.sh "$(command -v apksigner)" fc27-amaral-<versão>.apk
 sha256sum -c fc27-amaral-<versão>.apk.sha256
 ```

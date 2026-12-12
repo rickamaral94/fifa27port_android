@@ -2,6 +2,7 @@
 #include "romfs.h"
 #include "synth.h"
 #include "test.h"
+#include <algorithm>
 
 #include <cstring>
 

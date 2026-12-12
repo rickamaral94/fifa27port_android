@@ -5,6 +5,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      require_fixed_signer:
+        description: Exigir certificado fixo para gerar APK de distribuição
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -65,6 +70,7 @@ jobs:
           fi
       - name: build do APK
         env:
+          FC27_REQUIRE_FIXED_SIGNER: ${{ inputs.require_fixed_signer && '1' || '0' }}
           FC27_KEYSTORE_PASS: ${{ secrets.FC27_KEYSTORE_PASS }}
           FC27_KEY_ALIAS: ${{ secrets.FC27_KEY_ALIAS }}
         run: scripts/build_apk.sh
